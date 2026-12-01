@@ -119,6 +119,7 @@ No explicit timeouts on Redis, Postgres, JWKS fetch or browser `fetch`; no limit
 No logging config in the API process (`basicConfig` only in `api/app/db/migrate.py:53`); app lines lack level/time; INFO dropped; `/secrets/exists` over-redacted.
 - **Files:** new `api/app/core/logging_config.py`, `api/app/main.py`, `api/app/core/config.py` (`log_level`), `api/app/core/logging_filters.py` (exclude `exists`), request-ID middleware, `api/tests/security/test_access_log.py`
 - **Accept:** every log line has timestamp, level, logger, request id; `LOG_LEVEL` env works; redaction filter still applied (existing 9 tests green + a test that `/secrets/exists` is not redacted).
+- **Implementation:** The API launcher configures Uvicorn and application logs. Tested request IDs, legacy-path and query redaction, visible `/secrets/exists` paths, and safe `500` responses and logs.
 
 ### T17 · Readiness endpoint — S
 `/health` returns 200 while Redis is down (verified).
@@ -130,10 +131,13 @@ Rationale is scattered across code comments, `context/`, `api/docs/`; README has
 - **Files:** `README.md` (new sections), optionally `docs/adr/000x-*.md`
 - **Accept:** README has: *Design decisions & trade-offs* (modular monolith, Keycloak vs custom auth, Redis + Lua atomic burn, ID in body not path, fail-open rate limiter, audit "availability over completeness", Traefik path routing); *Known limitations* (extractable private key, no `iss` check if not fixed, metadata visible to server, served-JS trust problem, staging status); *Security improvements* linking AUD-6 and CSP evidence; *Test reports* (where to find T1 artifacts); test instructions mention `TEST_DATABASE_URL`/`TEST_REDIS_URL` and the web tests.
 
+- **Implementation:** The README uses the base Compose stack for the demo and covers the design decisions, limitations, security evidence, test commands, and report artifacts. The clean full-stack rehearsal is pending.
+
 ### T19 · Fill the empty API contract — S
 `api/docs/architecture/api-contract.md` is 0 lines.
 - **Files:** `api/docs/architecture/api-contract.md`
 - **Accept:** every route (method, path, auth, request/response, error codes, rate limit) listed and matching `/api/openapi.json`; or the file is deleted and README points to Swagger.
+- **Implementation:** The contract lists all nine OpenAPI operations. Their methods, paths, and bearer requirements were checked against `app.openapi()`.
 
 ### T20 · Merge the pending docs branch — S
 `docs/security-documentation` is 4 commits ahead of `origin/main` and not on `main`.

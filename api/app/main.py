@@ -9,6 +9,7 @@ from app.core.auth import get_current_user
 from app.core.config import get_settings
 from app.core.headers import SecurityHeadersMiddleware
 from app.core.limits import BODY_OVERHEAD_BYTES, BodySizeLimitMiddleware
+from app.core.logging_config import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.logging_filters import install_secret_path_redaction
 from app.core.proxy import TrustedProxyMiddleware
 from app.db.session import create_engine, create_session_factory, dispose_engine
@@ -22,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp
 
 logger = logging.getLogger("secretshare.api")
 
@@ -36,8 +38,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Re-installed here because uvicorn applies its own logging config after
-    # this module is imported, which replaces the handlers on uvicorn.access.
+    # Some launchers configure logging after importing the app.
     install_secret_path_redaction()
 
     settings = get_settings()
@@ -78,7 +79,13 @@ async def lifespan(app: FastAPI):
         app.state.db_session_factory = None
 
 
-app = FastAPI(
+class SecretShareAPI(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # Include the responses Starlette produces for unhandled exceptions.
+        return RequestIdMiddleware(super().build_middleware_stack())
+
+
+app = SecretShareAPI(
     title="SecretShare API",
     version="0.1.0",
     root_path=settings.root_path,
@@ -92,6 +99,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[REQUEST_ID_HEADER],
 )
 
 # Middleware runs in reverse registration order, so the body size limit is
@@ -102,8 +110,7 @@ app.add_middleware(
     BodySizeLimitMiddleware,
     max_body_bytes=settings.max_payload_bytes + BODY_OVERHEAD_BYTES,
 )
-# Outermost of all: every layer (rate limiter, audit, CORS) must see the real
-# client address, not the proxy's.
+# Resolve the client address before the rate limiter, audit, and CORS run.
 app.add_middleware(TrustedProxyMiddleware, trusted_proxies=settings.trusted_proxies)
 
 # Include routers
@@ -181,9 +188,14 @@ async def me(claims: dict = Depends(get_current_user)):
 # Global exception handler
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", "-")
+    route = request.scope.get("route")
     logger.error(
-        f"Unhandled error processing {request.method} {request.url.path}: {exc}",
-        exc_info=True,
+        "Unhandled error processing %s %s (%s)",
+        request.method,
+        getattr(route, "path", "<unmatched route>"),
+        type(exc).__name__,
+        extra={"request_id": request_id},
     )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

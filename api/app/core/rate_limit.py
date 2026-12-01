@@ -50,5 +50,5 @@ class RateLimiter:
         except HTTPException:
             raise
         except Exception as exc:
-            logger.warning("Rate limiting skipped due to redis error: %s", exc)
+            logger.warning("Rate limiting skipped due to Redis error: %s", type(exc).__name__)
             return

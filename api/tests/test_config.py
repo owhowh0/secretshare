@@ -21,6 +21,7 @@ from tests.fakes import recipient_claims, secret_body
 # the assertions about defaults.
 _SETTINGS_ENV = [
     "ENVIRONMENT",
+    "LOG_LEVEL",
     "API_ROOT_PATH",
     "PR_NUMBER",
     "KEYCLOAK_URL",
@@ -64,6 +65,7 @@ class TestDefaults:
         settings = _settings()
 
         assert settings.environment == "development"
+        assert settings.log_level == "INFO"
         assert settings.secret_ttl_seconds == 600
         assert settings.secret_ttl_min_seconds == 300
         assert settings.secret_ttl_max_seconds == 86400
@@ -78,6 +80,14 @@ class TestDefaults:
 
 
 class TestEnvironmentLoading:
+    def test_log_level_comes_from_environment(self, clean_env):
+        clean_env.setenv("LOG_LEVEL", "warning")
+        assert _settings().log_level == "WARNING"
+
+        clean_env.setenv("LOG_LEVEL", "invalid")
+        with pytest.raises(ValidationError, match="log_level"):
+            _settings()
+
     def test_values_come_from_environment(self, clean_env):
         clean_env.setenv("SECRET_TTL_SECONDS", "420")
         clean_env.setenv("CREATE_RATE_LIMIT", "3")

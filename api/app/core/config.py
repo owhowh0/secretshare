@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from app.core.proxy import parse_networks
 
 Environment = Literal["development", "testing", "production"]
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class Settings(BaseSettings):
@@ -19,9 +20,12 @@ class Settings(BaseSettings):
     app should call os.getenv.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     environment: Environment = "development"
+    log_level: LogLevel = "INFO"
 
     # Routing. The API sits behind Traefik under a path prefix; FastAPI needs it
     # to render correct Swagger and OpenAPI URLs.
@@ -98,6 +102,11 @@ class Settings(BaseSettings):
                 return json.loads(text)
             return [item for item in (part.strip() for part in text.split(",")) if item]
         return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalize_log_level(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 
     @field_validator("trusted_proxies")
     @classmethod

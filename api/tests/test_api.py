@@ -162,10 +162,9 @@ class TestMeEndpoint:
 # Global Exception Handling
 # ---------------------------------------------------------------------------
 class TestErrorHandling:
-    async def test_unhandled_exception_returns_500_without_leaking_traceback(self):
+    async def test_unhandled_exception_returns_500_without_leaking_traceback(self, caplog):
         from app.api.routes.secrets import get_secret_service
         from app.core.auth import get_current_user
-        from app.main import app
         from tests.fakes import recipient_claims
 
         def _crashing_service():
@@ -184,6 +183,10 @@ class TestErrorHandling:
                 assert r.status_code == 500
                 assert r.json() == {"detail": "Internal server error"}
                 assert "password leaked" not in r.text
+                assert "password leaked" not in caplog.text
+                error = next(item for item in caplog.records if item.name == "secretshare.api")
+                assert "RuntimeError" in error.getMessage()
+                assert error.request_id == r.headers["X-Request-ID"]
         finally:
             app.dependency_overrides.clear()
 
