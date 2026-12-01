@@ -1,5 +1,11 @@
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+from app.main import app
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy.exc import SQLAlchemyError
 
 from tests.conftest import make_token
 
@@ -8,10 +14,91 @@ from tests.conftest import make_token
 # Unauthenticated endpoints
 # ---------------------------------------------------------------------------
 class TestHealthEndpoints:
+    @pytest.fixture
+    def readiness_dependencies(self, monkeypatch):
+        redis = AsyncMock()
+        redis.ping.return_value = True
+        engine = MagicMock()
+        connection = engine.connect.return_value.__aenter__.return_value
+        connection.execute = AsyncMock()
+        monkeypatch.setattr(app.state, "redis", redis, raising=False)
+        monkeypatch.setattr(app.state, "db_engine", engine, raising=False)
+        return redis.ping, connection.execute
+
     async def test_health_returns_ok(self, client):
         r = await client.get("/health")
         assert r.status_code == 200
         assert r.json() == {"status": "ok"}
+
+    async def test_readiness_checks_both_dependencies(self, client, readiness_dependencies):
+        ping, execute = readiness_dependencies
+
+        response = await client.get("/health/ready")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "ready",
+            "dependencies": {"redis": "ok", "postgres": "ok"},
+        }
+        ping.assert_awaited_once_with()
+        execute.assert_awaited_once()
+        assert str(execute.await_args.args[0]) == "SELECT 1"
+
+    @pytest.mark.parametrize(
+        ("redis_down", "postgres_down"), [(True, False), (False, True), (True, True)]
+    )
+    async def test_dependency_failure_affects_readiness_only(
+        self, client, readiness_dependencies, redis_down, postgres_down
+    ):
+        ping, execute = readiness_dependencies
+        if redis_down:
+            ping.side_effect = RedisConnectionError("Redis connection failed")
+        if postgres_down:
+            execute.side_effect = SQLAlchemyError("PostgreSQL query failed")
+
+        liveness = await client.get("/health")
+        assert liveness.status_code == 200
+        assert liveness.json() == {"status": "ok"}
+        ping.assert_not_awaited()
+        execute.assert_not_awaited()
+
+        readiness = await client.get("/health/ready")
+        assert readiness.status_code == 503
+        assert readiness.json() == {
+            "status": "not_ready",
+            "dependencies": {
+                "redis": "unavailable" if redis_down else "ok",
+                "postgres": "unavailable" if postgres_down else "ok",
+            },
+        }
+
+    async def test_readiness_without_postgres(self, client, readiness_dependencies, monkeypatch):
+        monkeypatch.setattr(app.state, "db_engine", None)
+
+        response = await client.get("/health/ready")
+
+        assert response.status_code == 503
+        assert response.json()["dependencies"] == {"redis": "ok", "postgres": "unavailable"}
+
+    @pytest.mark.parametrize("dependency", ["redis", "postgres"])
+    async def test_readiness_times_out_a_hung_dependency(
+        self, client, readiness_dependencies, dependency, monkeypatch
+    ):
+        ping, execute = readiness_dependencies
+        checks = {"redis": ping, "postgres": execute}
+
+        async def hang(*_args):
+            await asyncio.Event().wait()
+
+        checks[dependency].side_effect = hang
+        monkeypatch.setattr("app.main.READINESS_TIMEOUT_SECONDS", 0.05)
+
+        response = await asyncio.wait_for(client.get("/health/ready"), timeout=3)
+
+        assert response.status_code == 503
+        expected = {"redis": "ok", "postgres": "ok"}
+        expected[dependency] = "unavailable"
+        assert response.json()["dependencies"] == expected
 
     async def test_root_returns_welcome(self, client):
         r = await client.get("/")

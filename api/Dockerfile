@@ -61,7 +61,7 @@ USER appuser
 # Expose default HTTP port
 EXPOSE 8000
 
-# Container healthcheck
+# Check API liveness. Deployment smoke tests use /health/ready for datastores.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 

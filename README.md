@@ -36,7 +36,8 @@ All incoming traffic enters via **Traefik**, which routes requests cleanly by pa
 | :--- | :--- | :--- | :--- |
 | **Web Frontend** | `http://localhost/` | `https://pr-<N>.<domain>/` | Next.js (React) application with NextAuth |
 | **API & Swagger Docs** | `http://localhost/api/docs` | `https://pr-<N>.<domain>/api/docs` | FastAPI backend with OpenAPI 3.0 documentation |
-| **API Healthcheck** | `http://localhost/api/health` | `https://pr-<N>.<domain>/api/health` | Service health status check |
+| **API Liveness** | `http://localhost/api/health` | `https://pr-<N>.<domain>/api/health` | Checks that the API process responds |
+| **API Readiness** | `http://localhost/api/health/ready` | `https://pr-<N>.<domain>/api/health/ready` | Checks that Redis and PostgreSQL respond |
 | **Keycloak Realm** | `http://localhost/keycloak` | `https://pr-<N>.<domain>/keycloak` | Identity & Access Management (OIDC / OAuth2) |
 | **Traefik Dashboard** | `http://localhost:8080/` | *Internal only* | Ingress and router observability |
 
@@ -215,6 +216,23 @@ cd api
 python -m pytest -v -m integration tests/test_oauth_integration.py
 ```
 
+### Web Tests
+
+Use Bun and Node.js 22.18 or later. For the CSP tests, start the production stack and set `CSP_TEST_URL` to its web URL.
+
+```bash
+cd web
+bun install --frozen-lockfile
+bun run test:unit
+CSP_TEST_URL=http://localhost bun run test:security
+```
+
+### API Health Probes
+
+The Docker image uses `GET /health` for liveness. It returns `200` when the API can answer an HTTP request, even during a datastore outage.
+
+The CI and preview deployment smoke tests use `GET /api/health/ready` through the proxy. The API checks Redis with `PING` and PostgreSQL with `SELECT 1` in parallel, allowing up to three seconds per check. It returns `200` with `status: ready` when both reply, or `503` with `status: not_ready` and a status for each dependency. A development instance without a configured PostgreSQL database also reports `503` on readiness.
+
 ---
 
 ## CI/CD & Deployment Workflows
@@ -226,9 +244,12 @@ GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows
    - Executes unit tests, migration checks, and full OAuth integration tests against Dockerized dependencies.
 2. **TLS Verification** ([`test-tls.yml`](.github/workflows/test-tls.yml)):
    - Verifies certificate generation script, permissions, and TLS settings.
-3. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
+3. **Web Tests** ([`test-web.yml`](.github/workflows/test-web.yml)):
+   - The `Run web tests` check runs on pushes and pull requests. It checks TypeScript, runs the crypto unit tests, and checks CSP against the standalone production build.
+   - Download `web-test-results` from the workflow run for JUnit reports and the production server log.
+4. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
    - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale.
    - Provides full HTTPS on a dedicated subdomain (`https://pr-<N>.<domain>/`).
    - Runs automated end-to-end smoke tests (auth, secret lifecycle, routing).
-4. **Staging Deployment** ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)):
+5. **Staging Deployment** ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)):
    - **Manually executable via `workflow_dispatch` (only on `main`)**: Deploys the latest `main` branch to the permanent staging environment via Tailscale SSH on demand.

@@ -18,6 +18,17 @@ echo "$HEALTH_RESPONSE" | grep -q '"status":"ok"' || {
 }
 echo "-> /api/health status is ok"
 
+echo "--- Testing /api/health/ready ---"
+READINESS_RESPONSE=$(curl -sS -k --fail-with-body -m 5 "${BASE_URL}/api/health/ready") || {
+  echo "Error: /api/health/ready failed: ${READINESS_RESPONSE}"
+  exit 1
+}
+echo "$READINESS_RESPONSE" | grep -q '"status":"ready"' || {
+  echo "Error: /api/health/ready returned unexpected response: ${READINESS_RESPONSE}"
+  exit 1
+}
+echo "-> /api/health/ready reports ready"
+
 echo "--- Testing /api/docs ---"
 curl -s -k -f -m 5 "${BASE_URL}/api/docs" >/dev/null || {
   echo "Error: /api/docs failed"
@@ -34,6 +45,10 @@ OPENAPI_JSON=$(curl -s -k -f -m 5 "${BASE_URL}/api/openapi.json" || {
 echo "$OPENAPI_JSON" | grep -q '"/health"' || {
   echo "Error: /api/openapi.json invalid: missing /health path"
   echo "$OPENAPI_JSON"
+  exit 1
+}
+echo "$OPENAPI_JSON" | grep -q '"/health/ready"' || {
+  echo "Error: /api/openapi.json invalid: missing /health/ready path"
   exit 1
 }
 echo "-> /api/openapi.json schema verified"

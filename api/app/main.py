@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -8,15 +9,24 @@ from app.core.auth import get_current_user
 from app.core.config import get_settings
 from app.core.headers import SecurityHeadersMiddleware
 from app.core.limits import BODY_OVERHEAD_BYTES, BodySizeLimitMiddleware
-from app.core.proxy import TrustedProxyMiddleware
 from app.core.logging_filters import install_secret_path_redaction
+from app.core.proxy import TrustedProxyMiddleware
 from app.db.session import create_engine, create_session_factory, dispose_engine
 from app.storage.redis_store import create_redis_client
+from asyncpg import PostgresError
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.responses import JSONResponse
 
 logger = logging.getLogger("secretshare.api")
+
+# Keep each check below the deployment probe's five-second HTTP timeout.
+READINESS_TIMEOUT_SECONDS = 3.0
 
 # Installed at import time so no request can be logged before it is in place.
 install_secret_path_redaction()
@@ -105,6 +115,53 @@ register_exception_handlers(app)
 @app.get("/health", tags=["Health"])
 async def health_check():
     return {"status": "ok"}
+
+
+async def _redis_is_ready(redis: Redis | None) -> bool:
+    if redis is None:
+        return False
+    try:
+        async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
+            return bool(await redis.ping())
+    except (RedisError, OSError):
+        return False
+
+
+async def _postgres_is_ready(engine: AsyncEngine | None) -> bool:
+    if engine is None:
+        return False
+    try:
+        async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+    except (SQLAlchemyError, PostgresError, OSError):
+        return False
+    return True
+
+
+@app.get(
+    "/health/ready",
+    tags=["Health"],
+    responses={503: {"description": "Redis or PostgreSQL is unavailable"}},
+)
+async def readiness_check(request: Request) -> JSONResponse:
+    state = request.app.state
+    redis_ready, postgres_ready = await asyncio.gather(
+        _redis_is_ready(getattr(state, "redis", None)),
+        _postgres_is_ready(getattr(state, "db_engine", None)),
+    )
+    ready = redis_ready and postgres_ready
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Cache-Control": "no-store"},
+        content={
+            "status": "ready" if ready else "not_ready",
+            "dependencies": {
+                "redis": "ok" if redis_ready else "unavailable",
+                "postgres": "ok" if postgres_ready else "unavailable",
+            },
+        },
+    )
 
 
 @app.get("/", tags=["Root"])
