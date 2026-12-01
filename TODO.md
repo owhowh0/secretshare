@@ -57,7 +57,7 @@ Keep token verification for `GET /keys/{user_id}` in `api/app/api/routes/keys.py
 
 ## Step 2 Merge tests, health checks, and logs
 
-Merge `origin/feat/tests-health` through `fd9866a`. Resolve conflicts using the checks below, then open a pull request targeting `main` so GitHub runs the combined checks. Bring in the README and API contract from this branch for Step 5.
+Merge `origin/feat/tests-health`. Keep the repository guide and local quick checks from this branch. Resolve conflicts using the checks below, then open a pull request targeting `main` so GitHub runs the combined checks. Bring in the README and API contract from this branch for Step 5.
 
 Review `security/zap-scan` at `2435d4c` if you plan to use its changes. It overlaps with key lookup, device registration, API startup, and documentation routes. If the release disables Swagger and OpenAPI in production, keep the docs check in development and check readiness and application routing in production.
 

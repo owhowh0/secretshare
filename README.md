@@ -210,21 +210,34 @@ For route methods, authentication, payloads, and error codes, see the [API contr
 
 ## Running Automated Tests
 
+After installing the dependencies below, run the quick check for your change from the repository root.
+
+```text
+python scripts/check.py api
+python scripts/check.py web
+```
+
+The API check runs pytest and prints skip reasons. The web check generates Next.js route types, checks TypeScript, and runs the crypto unit tests. The [CI workflows](#cicd--deployment-workflows) also cover the datastores, live OAuth, TLS, and the production web build and CSP.
+
 ### API Tests
+
+Install the test dependencies in the Python environment you use to run the checks.
 
 ```bash
 cd api
 python -m pip install -r requirements-dev.txt
-python -m pytest -q -m "not integration"
 ```
 
-For the datastore-backed tests, use dedicated PostgreSQL and Redis test instances. The [API workflow](.github/workflows/test-api.yml) shows the service setup. Export both URLs and apply the schema before running pytest.
+For a focused check, run `python -m pytest tests/test_api.py -k readiness -q` from `api/`.
+
+For the datastore-backed tests, use dedicated PostgreSQL and Redis test instances. From `api/`, export both test URLs and apply the schema before running the check from the repository root. See the [API workflow](.github/workflows/test-api.yml) for the service setup.
 
 ```bash
 export TEST_DATABASE_URL='postgresql+asyncpg://secretshare:<test-password>@127.0.0.1:5432/secretshare'
 export TEST_REDIS_URL='redis://127.0.0.1:6379/0'
 DATABASE_URL="$TEST_DATABASE_URL" python -m alembic upgrade head
-python -m pytest -q -m "not integration"
+cd ..
+python scripts/check.py api
 ```
 
 The database and Redis integration cases skip when their corresponding test URLs are unset.
@@ -244,12 +257,16 @@ python -m pytest -v -m integration tests/test_oauth_integration.py
 
 ### Web Tests
 
-Use Bun 1.4.5 and Node.js 22.18 or later. For the CSP tests, start the production stack and set `CSP_TEST_URL` to its web URL.
+Use Bun 1.4.5 and Node.js 22.18 or later. Install from the lockfile.
 
 ```bash
 cd web
 bun install --frozen-lockfile
-bun run test:unit
+```
+
+For a focused crypto check, run `bun run test:unit` from `web/`. For CSP, start the production stack and run the security tests from `web/` with its URL.
+
+```bash
 CSP_TEST_URL=http://localhost bun run test:security
 ```
 
