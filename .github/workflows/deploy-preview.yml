@@ -153,24 +153,7 @@ jobs:
 
             # Add exact PR callback URI and web origin to realm-export.json (no wildcards)
             if [ -f "${WORKTREE_DIR}/keycloak/realm-export.json" ]; then
-              python3 - "${WORKTREE_DIR}/keycloak/realm-export.json" "${PR_HOSTNAME}" <<'PY'
-import json, sys
-path, host = sys.argv[1], sys.argv[2]
-with open(path, encoding="utf-8") as f:
-    realm = json.load(f)
-callback = f"https://{host}/api/auth/callback/keycloak"
-origin = f"https://{host}"
-for client in realm.get("clients", []):
-    if client.get("clientId") == "secretshare-api":
-        redirects = client.setdefault("redirectUris", [])
-        if callback not in redirects:
-            redirects.append(callback)
-        origins = client.setdefault("webOrigins", [])
-        if origin not in origins:
-            origins.append(origin)
-with open(path, "w", encoding="utf-8") as f:
-    json.dump(realm, f, indent=2)
-PY
+              python3 "${WORKTREE_DIR}/scripts/add-keycloak-redirect.py" "${WORKTREE_DIR}/keycloak/realm-export.json" "${PR_HOSTNAME}" </dev/null
             fi
 
             echo "=== Building & launching isolated stack ==="

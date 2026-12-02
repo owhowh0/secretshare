@@ -106,6 +106,22 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 Compose stops with an error such as `AUTH_SECRET must be set in .env` if a required secret is missing; there are no built-in default passwords.
 
+### Pangolin Deployment (Prod & Staging on One Host)
+
+For servers already running Pangolin/Gerbil/Traefik (without SecretShare's own Traefik container), use [`docker-compose.pangolin.yml`](docker-compose.pangolin.yml) inside separate `$HOME` directories (`~/secretshare` for production, `~/secretshare-staging` for staging). Each environment isolates its volumes, network aliases, and `.env` secrets via `DEPLOY_ENV` and `APP_DOMAIN`:
+
+```bash
+# Production ($HOME/secretshare)
+DEPLOY_ENV=prod APP_DOMAIN=practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
+docker compose -p secretshare-prod -f docker-compose.pangolin.yml up -d --build
+
+# Staging ($HOME/secretshare-staging)
+DEPLOY_ENV=staging APP_DOMAIN=staging.practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
+docker compose -p secretshare-staging -f docker-compose.pangolin.yml up -d --build
+```
+
+In Pangolin, route `/` to `http://secretshare-<env>-web:3000` and `/keycloak` to `http://secretshare-<env>-keycloak:8080`. Manual GitHub Actions deployment is configured in [`.github/workflows/deploy-staging.yml`](.github/workflows/deploy-staging.yml) (`workflow_dispatch`, Tailscale SSH using `vars.PANGOLIN_SSH_TARGET`, `vars.PROD_DOMAIN`, `vars.STAGING_DOMAIN`).
+
 ---
 
 ## Testing Credentials
