@@ -119,8 +119,7 @@
         "http://127.0.0.1/api/auth/callback/keycloak",
         "http://127.0.0.1:80/api/auth/callback/keycloak",
         "http://127.0.0.1:3000/api/auth/callback/keycloak",
-        "https://practica.cojusna.top/api/auth/callback/keycloak",
-        "https://staging.practica.cojusna.top/api/auth/callback/keycloak"
+        "https://practica.cojusna.top/api/auth/callback/keycloak"
       ],
       "webOrigins": [
         "http://localhost",
@@ -129,8 +128,7 @@
         "http://127.0.0.1",
         "http://127.0.0.1:80",
         "http://127.0.0.1:3000",
-        "https://practica.cojusna.top",
-        "https://staging.practica.cojusna.top"
+        "https://practica.cojusna.top"
       ]
     },
     {

@@ -1,0 +1,117 @@
+name: Deploy Pangolin
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git branch or tag to deploy (defaults to workflow branch)
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: deploy-pangolin
+  cancel-in-progress: false
+
+jobs:
+  deploy-pangolin:
+    name: Deploy to Pangolin Host via Tailscale
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy via Tailscale SSH
+        env:
+          TARGET_REF: ${{ inputs.ref || github.ref_name }}
+          SSH_TARGET: ${{ vars.PANGOLIN_SSH_TARGET || 'ubuntu@instance-20251103-0016' }}
+          APP_DOMAIN: ${{ vars.PROD_DOMAIN || 'practica.cojusna.top' }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          tailscale ssh "${SSH_TARGET}" \
+            "APP_DOMAIN='${APP_DOMAIN}' TARGET_REF='${TARGET_REF}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF'
+            set -euo pipefail
+            REPO_DIR="${HOME}/secretshare"
+
+            if [ ! -d "${REPO_DIR}/.git" ]; then
+              echo "=== Cloning repository into ${REPO_DIR} ==="
+              rm -rf "${REPO_DIR}"
+              git clone "https://github.com/${GITHUB_REPO}.git" "${REPO_DIR}" </dev/null
+            fi
+
+            echo "=== Syncing ${REPO_DIR} to origin/${TARGET_REF} ==="
+            cd "${REPO_DIR}"
+            git remote set-url origin "https://github.com/${GITHUB_REPO}.git"
+            git fetch origin "${TARGET_REF}" </dev/null
+            git checkout -B deploy-target "origin/${TARGET_REF}" </dev/null
+            git reset --hard "origin/${TARGET_REF}" </dev/null
+            git clean -fd </dev/null
+
+            echo "=== Ensuring environment file and random secrets ==="
+            if [ ! -f .env ]; then
+              echo "Initializing .env via scripts/init-env.sh..."
+              APP_DOMAIN="${APP_DOMAIN}" DOCKER_NETWORK="pangolin" sh scripts/init-env.sh </dev/null
+            else
+              chmod 600 .env
+              set_env_var() {
+                key="$1"; val="$2"
+                if grep -q "^${key}=" .env; then
+                  sed -i "s|^${key}=.*|${key}=${val}|" .env
+                else
+                  printf '%s=%s\n' "$key" "$val" >> .env
+                fi
+              }
+              ensure_random_var() {
+                key="$1"; bytes="$2"
+                cur=$(grep "^${key}=" .env | cut -d= -f2- || true)
+                if [ -z "$cur" ] || [ "$cur" = "replace_with_a_secure_random_password" ]; then
+                  set_env_var "$key" "$(openssl rand -hex "$bytes")"
+                fi
+              }
+              set_env_var "APP_DOMAIN" "${APP_DOMAIN}"
+              ensure_random_var "POSTGRES_PASSWORD" 24
+              ensure_random_var "KEYCLOAK_ADMIN_PASSWORD" 32
+              ensure_random_var "AUTH_SECRET" 32
+              ensure_random_var "TEST_USER_PASSWORD" 32
+            fi
+
+            echo "=== Ensuring exact domain redirect URI in realm-export.json ==="
+            python3 "${REPO_DIR}/scripts/add-keycloak-redirect.py" "${REPO_DIR}/keycloak/realm-export.json" "${APP_DOMAIN}" </dev/null
+
+            echo "=== Ensuring external pangolin network ==="
+            docker network inspect pangolin >/dev/null 2>&1 || docker network create pangolin
+
+            echo "=== Rebuilding and launching secretshare (${APP_DOMAIN}) ==="
+            docker compose -p secretshare -f docker-compose.pangolin.yml up -d --build --wait --remove-orphans </dev/null
+
+            # Keep redirect URI synced even when Keycloak DB already existed
+            PG_USER=$(grep '^POSTGRES_USER=' .env | cut -d= -f2- || echo "secretshare")
+            KC_DB=$(grep '^KEYCLOAK_DB=' .env | cut -d= -f2- || echo "keycloak")
+            docker compose -p secretshare -f docker-compose.pangolin.yml exec -T </dev/null db \
+              psql -U "${PG_USER}" -d "${KC_DB}" -c \
+              "INSERT INTO redirect_uris (client_id, value) SELECT id, 'https://${APP_DOMAIN}/api/auth/callback/keycloak' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='https://${APP_DOMAIN}/api/auth/callback/keycloak');" 2>/dev/null || true
+
+            echo "=== Checking internal container health ==="
+            docker compose -p secretshare -f docker-compose.pangolin.yml exec -T </dev/null api \
+              curl -fsS http://127.0.0.1:8000/health </dev/null
+            echo ""
+
+            echo "=== Running public smoke checks on https://${APP_DOMAIN} ==="
+            bash .github/scripts/wait_services_ready.sh "https://${APP_DOMAIN}" "secretshare" "docker-compose.pangolin.yml" </dev/null
+            curl -fsS "https://${APP_DOMAIN}/api/health" </dev/null
+            echo ""
+            bash .github/scripts/test_web_routing.sh "https://${APP_DOMAIN}" false </dev/null
+
+            echo "=== Pangolin deployment (${APP_DOMAIN}) and smoke checks passed! ==="
+          EOF
+
+      - name: Output failure guidance
+        if: failure()
+        run: |
+          echo "::error::Pangolin deployment failed."
+          echo "Verify Tailscale SSH access (${{ vars.PANGOLIN_SSH_TARGET || 'ubuntu@instance-20251103-0016' }}), .env secrets in \$HOME/secretshare, and Pangolin routes."

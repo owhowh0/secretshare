@@ -1,24 +1,18 @@
 # ==============================================================================
-# SecretShare - Pangolin Deployment Compose Stack (Prod & Staging on Same Host)
+# SecretShare - Pangolin Deployment Compose Stack
 # ==============================================================================
 # Runs behind an existing Pangolin / Gerbil / Traefik ingress without publishing
 # host ports or running a second Traefik instance.
 #
-# Quick Start (per environment directory inside $HOME):
-#   DEPLOY_ENV=prod APP_DOMAIN=practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
-#   docker compose -p secretshare-prod -f docker-compose.pangolin.yml up -d --build
-#
-# Staging side-by-side on the same host (separate checkout dir & .env):
-#   DEPLOY_ENV=staging APP_DOMAIN=staging.practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
-#   docker compose -p secretshare-staging -f docker-compose.pangolin.yml up -d --build
+# Quick Start (inside $HOME/secretshare):
+#   APP_DOMAIN=practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
+#   docker compose -p secretshare -f docker-compose.pangolin.yml up -d --build
 #
 # Pangolin Targets (Option 1 — Single-domain path-based routing):
-#   Prod (practica.cojusna.top):
-#     - Route '/'         -> http://secretshare-prod-web:3000
-#     - Route '/keycloak' -> http://secretshare-prod-keycloak:8080
-#   Staging (staging.practica.cojusna.top):
-#     - Route '/'         -> http://secretshare-staging-web:3000
-#     - Route '/keycloak' -> http://secretshare-staging-keycloak:8080
+#   - Route '/'         -> http://web:3000
+#   - Route '/api/auth' -> http://web:3000   (NextAuth handler)
+#   - Route '/api'      -> http://web:3000   (Next.js rewrites to api:8000)
+#   - Route '/keycloak' -> http://keycloak:8080
 # ==============================================================================
 
 services:
@@ -49,7 +43,7 @@ services:
     environment:
       - NEXT_PUBLIC_BASE_PATH=
       - NEXT_PUBLIC_API_BASE=/api
-      - INTERNAL_API_URL=http://secretshare-${DEPLOY_ENV:-prod}-api:8000
+      - INTERNAL_API_URL=http://api:8000
       - AUTH_SECRET=${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       - AUTH_TRUST_HOST=true
       - AUTH_URL=https://${APP_DOMAIN:-practica.cojusna.top}/api/auth
@@ -69,15 +63,11 @@ services:
       keycloak:
         condition: service_healthy
     networks:
-      default:
-        aliases:
-          - secretshare-${DEPLOY_ENV:-prod}-web
-      pangolin:
-        aliases:
-          - secretshare-${DEPLOY_ENV:-prod}-web
+      - default
+      - pangolin
     restart: unless-stopped
 
-  # FastAPI Backend (kept strictly on private default network; proxied by web)
+  # FastAPI Backend
   api:
     build:
       context: ./api
@@ -90,7 +80,7 @@ services:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@${DB_HOST:-db}:5432/${POSTGRES_DB:-secretshare}
       - REDIS_URL=${REDIS_URL:-rediss://${REDIS_HOST:-redis}:6379/0}
       - TLS_CA_CERT=/certs/ca.crt
-      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://secretshare-${DEPLOY_ENV:-prod}-keycloak:8080/keycloak}
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://keycloak:8080/keycloak}
       - KEYCLOAK_REALM=${KEYCLOAK_REALM:-secretshare}
       - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-secretshare-api}
       - KEYCLOAK_ISSUER=https://${APP_DOMAIN:-practica.cojusna.top}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}
@@ -112,9 +102,8 @@ services:
     volumes:
       - tls-certs:/certs:ro
     networks:
-      default:
-        aliases:
-          - secretshare-${DEPLOY_ENV:-prod}-api
+      - default
+      - pangolin
     restart: unless-stopped
 
   # PostgreSQL Database (TLS enabled)
@@ -242,12 +231,8 @@ services:
       retries: 10
       start_period: 60s
     networks:
-      default:
-        aliases:
-          - secretshare-${DEPLOY_ENV:-prod}-keycloak
-      pangolin:
-        aliases:
-          - secretshare-${DEPLOY_ENV:-prod}-keycloak
+      - default
+      - pangolin
     restart: unless-stopped
 
 volumes:

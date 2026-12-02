@@ -6,7 +6,7 @@
 #   sh scripts/init-env.sh
 #
 # Optional environment overrides:
-#   DEPLOY_ENV=staging APP_DOMAIN=staging.practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
+#   APP_DOMAIN=practica.cojusna.top DOCKER_NETWORK=pangolin sh scripts/init-env.sh
 #
 # Refuses to overwrite an existing .env. Never prints the generated values.
 set -eu
@@ -32,11 +32,6 @@ while IFS= read -r line || [ -n "$line" ]; do
     POSTGRES_PASSWORD=*)
       postgres_password=$(openssl rand -hex 24)
       line="POSTGRES_PASSWORD=$postgres_password"
-      ;;
-    DEPLOY_ENV=*)
-      if [ -n "${DEPLOY_ENV:-}" ]; then
-        line="DEPLOY_ENV=$DEPLOY_ENV"
-      fi
       ;;
     APP_DOMAIN=*)
       if [ -n "${APP_DOMAIN:-}" ]; then
