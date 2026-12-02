@@ -26,15 +26,16 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
 
-      - name: Deploy persistent stack in $HOME and run verification tests
+      - name: Deploy persistent stack in $HOME (no Traefik) and run tests
         env:
           TARGET_REF: ${{ inputs.ref || github.ref_name }}
           SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'devuser@staging-server' }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://practica.cojusna.top' }}
           GITHUB_REPO: ${{ github.repository }}
         run: |
           set -o pipefail
           tailscale ssh "${SSH_TARGET}" \
-            "TARGET_REF='${TARGET_REF}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF' | tee deploy-manual.log
+            "TARGET_REF='${TARGET_REF}' PUBLIC_URL='${PUBLIC_URL%/}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF' | tee deploy-manual.log
             set -euo pipefail
             REPO_DIR="${HOME}/secretshare"
             PROJECT="secretshare-${USER}"
@@ -54,6 +55,9 @@ jobs:
             git reset --hard "origin/${TARGET_REF}" </dev/null
             git clean -fd </dev/null
 
+            # Stop legacy Traefik container from earlier runs so web can bind :8081
+            docker compose -p "${PROJECT}" rm -s -f traefik </dev/null >/dev/null 2>&1 || true
+
             echo "=== Ensuring .env with random secrets and non-conflicting ports ==="
             if [ ! -f .env ]; then
               DOCKER_NETWORK="bridge" sh scripts/init-env.sh </dev/null
@@ -64,21 +68,44 @@ jobs:
             . "${REPO_DIR}/.env"
             set +a
             WEB_PORT="${TRAEFIK_WEB_PORT:-8081}"
+            KC_PORT="${KEYCLOAK_HOST_PORT:-8082}"
+            PUBLIC_HOST="${PUBLIC_URL#https://}"
+            PUBLIC_HOST="${PUBLIC_HOST#http://}"
+            PUBLIC_HOST="${PUBLIC_HOST%%/*}"
 
-            # Keep redirect URI aligned with assigned localhost port in realm-export.json
-            python3 -c 'import json,sys; p,port=sys.argv[1],sys.argv[2]; d=json.load(open(p)); c=next(x for x in d["clients"] if x["clientId"]=="secretshare-api"); u=f"http://localhost:{port}/api/auth/callback/keycloak"; o=f"http://localhost:{port}"; c["redirectUris"].append(u) if u not in c["redirectUris"] else None; c["webOrigins"].append(o) if o not in c["webOrigins"] else None; json.dump(d,open(p,"w"),indent=2)' \
-              "${REPO_DIR}/keycloak/realm-export.json" "${WEB_PORT}"
+            # Keep exact callback URI synced in realm-export.json (no wildcards)
+            python3 "${REPO_DIR}/scripts/add-keycloak-redirect.py" "${REPO_DIR}/keycloak/realm-export.json" "${PUBLIC_HOST}" </dev/null
 
-            # Isolate Traefik network and container discovery from /opt/secretshare and PR previews
+            # Override compose: disable Traefik, bind web & keycloak on 127.0.0.1 for Pangolin/Newt
             printf '%s\n' \
               'services:' \
               '  traefik:' \
-              '    command:' \
-              '      - "--providers.docker=true"' \
-              '      - "--providers.docker.exposedbydefault=false"' \
-              "      - \"--providers.docker.network=${HOME_NET}\"" \
-              "      - '--providers.docker.constraints=Label(\`com.docker.compose.project\`,\`${PROJECT}\`)'" \
-              '      - "--entrypoints.web.address=:80"' \
+              '    profiles:' \
+              '      - disabled' \
+              '' \
+              '  web:' \
+              '    ports:' \
+              "      - \"127.0.0.1:${WEB_PORT}:3000\"" \
+              '    environment:' \
+              '      - INTERNAL_API_URL=http://api:8000' \
+              "      - AUTH_URL=${PUBLIC_URL}/api/auth" \
+              "      - AUTH_KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
+              "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
+              '' \
+              '  api:' \
+              '    environment:' \
+              "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
+              "      - ALLOWED_ORIGINS=[\"${PUBLIC_URL}\"]" \
+              '' \
+              '  keycloak:' \
+              '    ports:' \
+              "      - \"127.0.0.1:${KC_PORT}:8080\"" \
+              '    environment:' \
+              '      - KC_PROXY_HEADERS=xforwarded' \
+              '      - KC_HOSTNAME_STRICT=false' \
+              '      - KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true' \
+              "      - KC_HOSTNAME=${PUBLIC_URL}/keycloak" \
+              "      - KC_HOSTNAME_ADMIN=${PUBLIC_URL}/keycloak" \
               '' \
               'networks:' \
               '  traefik-net:' \
@@ -86,18 +113,27 @@ jobs:
               '    external: false' \
               > "${REPO_DIR}/docker-compose.home.yml"
 
-            echo "=== Deploying persistent ${PROJECT} stack on http://localhost:${WEB_PORT} ==="
+            echo "=== Deploying persistent ${PROJECT} stack (no Traefik) on 127.0.0.1:${WEB_PORT} (web) & :${KC_PORT} (keycloak) ==="
             docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.home.yml up -d --build --wait --remove-orphans </dev/null
 
-            BASE_URL="http://localhost:${WEB_PORT}"
-            echo "=== Waiting for services at ${BASE_URL} ==="
-            bash .github/scripts/wait_services_ready.sh "${BASE_URL}" "${PROJECT}" "docker-compose.yml" </dev/null
+            # Sync exact redirect URI if Keycloak DB already existed
+            PG_USER=$(grep '^POSTGRES_USER=' .env | cut -d= -f2- || echo "secretshare")
+            KC_DB=$(grep '^KEYCLOAK_DB=' .env | cut -d= -f2- || echo "keycloak")
+            docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.home.yml exec -T </dev/null db \
+              psql -U "${PG_USER}" -d "${KC_DB}" -c \
+              "INSERT INTO redirect_uris (client_id, value) SELECT id, '${PUBLIC_URL}/api/auth/callback/keycloak' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='${PUBLIC_URL}/api/auth/callback/keycloak');" 2>/dev/null || true
+
+            BASE_URL="http://127.0.0.1:${WEB_PORT}"
+            KC_BASE="http://127.0.0.1:${KC_PORT}/keycloak"
+            echo "=== Waiting for services at ${BASE_URL} and ${KC_BASE} ==="
+            KEYCLOAK_URL="${KC_BASE}" bash .github/scripts/wait_services_ready.sh "${BASE_URL}" "${PROJECT}" "docker-compose.yml" </dev/null
 
             echo "=== Provisioning automated OAuth test user ==="
-            KEYCLOAK_URL="${BASE_URL}/keycloak" bash scripts/provision-keycloak-user.sh --no-otp </dev/null
+            KEYCLOAK_URL="${KC_BASE}" bash scripts/provision-keycloak-user.sh --no-otp </dev/null
 
             echo "=== Running post-deploy verification tests ==="
             export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
+            export KEYCLOAK_URL="${KC_BASE}"
             bash .github/scripts/test_web_routing.sh "${BASE_URL}" false </dev/null
             bash .github/scripts/test_api_docs.sh "${BASE_URL}" </dev/null
             bash .github/scripts/test_auth_keycloak.sh "${BASE_URL}" "${REPO_DIR}/.token_tmp" </dev/null
@@ -105,7 +141,7 @@ jobs:
             rm -f "${REPO_DIR}/.token_tmp"
 
             echo "=== Persistent deploy (${PROJECT}) and all tests passed! ==="
-            echo "Running URL on host: ${BASE_URL} (project: ${PROJECT}, dir: ${REPO_DIR})"
+            echo "Pangolin targets: '/' -> http://127.0.0.1:${WEB_PORT}, '/keycloak' -> http://127.0.0.1:${KC_PORT} (public: ${PUBLIC_URL})"
           EOF
           grep -q "and all tests passed!" deploy-manual.log || {
             echo "::error::Manual deploy script exited before verification tests completed"

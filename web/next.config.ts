@@ -22,6 +22,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   basePath: process.env.NEXT_PUBLIC_BASE_PATH ?? '',
   trailingSlash: true,
+  skipTrailingSlashRedirect: true,
   output: 'standalone',
   async rewrites() {
     const apiTarget = process.env.INTERNAL_API_URL || 'http://api:8000'
@@ -37,6 +38,10 @@ const nextConfig: NextConfig = {
       {
         source: '/api/health/:path*',
         destination: `${apiTarget}/health/:path*`,
+      },
+      {
+        source: '/api/me',
+        destination: `${apiTarget}/me`,
       },
       {
         source: '/api/docs/:path*',

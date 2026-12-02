@@ -3,6 +3,8 @@ set -euo pipefail
 
 BASE_URL="${1:-http://127.0.0.1}"
 BASE_URL="${BASE_URL%/}"
+KC_BASE="${KEYCLOAK_URL:-${BASE_URL}/keycloak}"
+KC_BASE="${KC_BASE%/}"
 REALM="${KEYCLOAK_REALM:-secretshare}"
 CLIENT_ID="${KEYCLOAK_TOKEN_CLIENT_ID:-secretshare-test}"
 TEST_USER="${TEST_USER_USERNAME:-testuser}"
@@ -24,9 +26,9 @@ echo "$AUTH_PROVIDERS" | grep -q 'keycloak' || {
 echo "-> NextAuth keycloak provider endpoint verified"
 
 echo "--- 2. Testing Keycloak OIDC Discovery Endpoint ---"
-OIDC_DISCOVERY=$(curl -s -k -f -m 5 "${BASE_URL}/keycloak/realms/${REALM}/.well-known/openid-configuration" || {
+OIDC_DISCOVERY=$(curl -s -k -f -m 5 "${KC_BASE}/realms/${REALM}/.well-known/openid-configuration" || {
   echo "Error: Keycloak OIDC discovery request failed"
-  curl -v -k -m 5 "${BASE_URL}/keycloak/realms/${REALM}/.well-known/openid-configuration" || true
+  curl -v -k -m 5 "${KC_BASE}/realms/${REALM}/.well-known/openid-configuration" || true
   exit 1
 })
 echo "$OIDC_DISCOVERY" | grep -q 'token_endpoint' || {
@@ -36,7 +38,7 @@ echo "$OIDC_DISCOVERY" | grep -q 'token_endpoint' || {
 echo "-> Keycloak OIDC discovery endpoint verified"
 
 echo "--- 3. Testing Keycloak Token Issuance (OAuth Password Grant) ---"
-KC_TOKEN_RESPONSE=$(curl -s -k -f -m 10 -X POST "${BASE_URL}/keycloak/realms/${REALM}/protocol/openid-connect/token" \
+KC_TOKEN_RESPONSE=$(curl -s -k -f -m 10 -X POST "${KC_BASE}/realms/${REALM}/protocol/openid-connect/token" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   -d "client_id=${CLIENT_ID}&grant_type=password&username=${TEST_USER}&password=${TEST_PASS}&scope=openid" || {
     echo "Error: Keycloak token endpoint POST failed"

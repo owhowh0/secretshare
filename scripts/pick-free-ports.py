@@ -62,8 +62,8 @@ def ensure_env_ports(env_path: str, project: str) -> None:
         content = fh.read()
 
     targets = [
-        ("TRAEFIK_WEB_PORT", "traefik", 8081),
-        ("TRAEFIK_DASHBOARD_PORT", "traefik", 8082),
+        ("TRAEFIK_WEB_PORT", "web", 8081),
+        ("KEYCLOAK_HOST_PORT", "keycloak", 8082),
         ("POSTGRES_PORT", "db", 5433),
         ("REDIS_PORT", "redis", 6380),
     ]
