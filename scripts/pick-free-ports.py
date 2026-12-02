@@ -8,27 +8,35 @@ import sys
 
 
 def can_bind(port: int) -> bool:
-    sock = socket.socket()
-    try:
-        sock.bind(("", port))
-        return True
-    except OSError:
-        return False
-    finally:
-        sock.close()
+    for family, addr in ((socket.AF_INET, ""), (socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::")):
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            if family == socket.AF_INET6 and hasattr(socket, "IPV6_V6ONLY"):
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            sock.bind((addr, port))
+        except OSError as exc:
+            # Ignore IPv6 unavailable on IPv4-only kernels
+            if family == socket.AF_INET6 and exc.errno in (97, 99):
+                continue
+            return False
+        finally:
+            sock.close()
+    return True
 
 
 def pick(preferred: int) -> int:
-    for candidate in (preferred, 0):
-        sock = socket.socket()
+    if can_bind(preferred):
+        return preferred
+    for _ in range(20):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            sock.bind(("", candidate))
-            return sock.getsockname()[1]
-        except OSError:
-            continue
+            sock.bind(("", 0))
+            port = sock.getsockname()[1]
         finally:
             sock.close()
-    raise RuntimeError(f"Could not bind fallback port for {preferred}")
+        if can_bind(port):
+            return port
+    raise RuntimeError(f"Could not find free IPv4/IPv6 port for {preferred}")
 
 
 def service_running(project: str, service: str) -> bool:
