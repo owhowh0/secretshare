@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      seed_mock_users:
+        description: Provision 3 mock 2FA users (alice, bob, carol) to .env.mock
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: deploy-manual-home
@@ -32,10 +37,11 @@ jobs:
           SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'devuser@staging-server' }}
           PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://practica.cojusna.top' }}
           GITHUB_REPO: ${{ github.repository }}
+          SEED_MOCK_USERS: ${{ inputs.seed_mock_users }}
         run: |
           set -o pipefail
           tailscale ssh "${SSH_TARGET}" \
-            "TARGET_REF='${TARGET_REF}' PUBLIC_URL='${PUBLIC_URL%/}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF' | tee deploy-manual.log
+            "TARGET_REF='${TARGET_REF}' PUBLIC_URL='${PUBLIC_URL%/}' GITHUB_REPO='${GITHUB_REPO}' SEED_MOCK_USERS='${SEED_MOCK_USERS}' bash -s" << 'EOF' | tee deploy-manual.log
             set -euo pipefail
             REPO_DIR="${HOME}/secretshare"
             PROJECT="secretshare-${USER}"
@@ -131,6 +137,11 @@ jobs:
             echo "=== Provisioning automated OAuth test user ==="
             KEYCLOAK_URL="${KC_BASE}" bash scripts/provision-keycloak-user.sh --no-otp </dev/null
 
+            if [ "${SEED_MOCK_USERS}" = "true" ]; then
+              echo "=== Provisioning 3 mock 2FA users ==="
+              KEYCLOAK_URL="${KC_BASE}" bash scripts/provision-keycloak-user.sh --mock-users --output "${REPO_DIR}/.env.mock" </dev/null
+            fi
+
             echo "=== Running post-deploy verification tests ==="
             export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
             export KEYCLOAK_URL="${KC_BASE}"
@@ -142,6 +153,9 @@ jobs:
 
             echo "=== Persistent deploy (${PROJECT}) and all tests passed! ==="
             echo "Pangolin targets: '/' -> http://127.0.0.1:${WEB_PORT}, '/keycloak' -> http://127.0.0.1:${KC_PORT} (public: ${PUBLIC_URL})"
+            if [ "${SEED_MOCK_USERS}" = "true" ]; then
+              echo "Mock user credentials saved to ${REPO_DIR}/.env.mock"
+            fi
           EOF
           grep -q "and all tests passed!" deploy-manual.log || {
             echo "::error::Manual deploy script exited before verification tests completed"
