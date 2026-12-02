@@ -55,27 +55,10 @@ jobs:
             git clean -fd </dev/null
 
             echo "=== Ensuring .env with random secrets and non-conflicting ports ==="
-            NEED_PORTS=false
             if [ ! -f .env ]; then
               DOCKER_NETWORK="bridge" sh scripts/init-env.sh </dev/null
-              NEED_PORTS=true
-            elif [ -z "$(docker ps -q -f "label=com.docker.compose.project=${PROJECT}")" ]; then
-              CUR_WEB_PORT=$(grep '^TRAEFIK_WEB_PORT=' .env | cut -d= -f2- || echo "8081")
-              if [ "${CUR_WEB_PORT}" = "80" ] || ! python3 -c "import socket,sys; s=socket.socket(); s.bind(('', int(sys.argv[1]))); s.close()" "${CUR_WEB_PORT}" 2>/dev/null; then
-                NEED_PORTS=true
-              fi
             fi
-
-            if [ "${NEED_PORTS}" = "true" ]; then
-              PORTS=$(python3 "${REPO_DIR}/scripts/pick-free-ports.py" 8081 8082 5433 6380)
-              read -r WEB_PORT DASH_PORT PG_PORT RD_PORT <<< "${PORTS}"
-              sed -i \
-                -e "s|^TRAEFIK_WEB_PORT=.*|TRAEFIK_WEB_PORT=${WEB_PORT}|" \
-                -e "s|^TRAEFIK_DASHBOARD_PORT=.*|TRAEFIK_DASHBOARD_PORT=${DASH_PORT}|" \
-                -e "s|^POSTGRES_PORT=.*|POSTGRES_PORT=${PG_PORT}|" \
-                -e "s|^REDIS_PORT=.*|REDIS_PORT=${RD_PORT}|" \
-                .env
-            fi
+            python3 "${REPO_DIR}/scripts/pick-free-ports.py" --env "${REPO_DIR}/.env" "${PROJECT}"
 
             set -a
             . "${REPO_DIR}/.env"
