@@ -4,9 +4,9 @@ set -euo pipefail
 BASE_URL="${1:-http://127.0.0.1}"
 BASE_URL="${BASE_URL%/}"
 REALM="${KEYCLOAK_REALM:-secretshare}"
-CLIENT_ID="${KEYCLOAK_CLIENT_ID:-secretshare-api}"
+CLIENT_ID="${KEYCLOAK_TOKEN_CLIENT_ID:-secretshare-test}"
 TEST_USER="${TEST_USER_USERNAME:-testuser}"
-TEST_PASS="${TEST_USER_PASSWORD:-testpassword123}"
+TEST_PASS="${TEST_USER_PASSWORD:?TEST_USER_PASSWORD must be set}"
 TOKEN_FILE="${2:-}"
 
 echo "=== Testing Authentication & Keycloak Integration at ${BASE_URL} ==="
@@ -68,8 +68,8 @@ echo "$ME_RESPONSE" | grep -q "\"preferred_username\":\"${TEST_USER}\"" || {
 echo "-> Valid token accepted for user ${TEST_USER}"
 
 CODE_NO_AUTH=$(curl -s -k -o /dev/null -w "%{http_code}" "${BASE_URL}/api/me")
-[ "${CODE_NO_AUTH}" = "403" ] || {
-  echo "Error: Expected 403 for unauthenticated /api/me, got ${CODE_NO_AUTH}"
+[ "${CODE_NO_AUTH}" = "401" ] || {
+  echo "Error: Expected 401 for unauthenticated /api/me, got ${CODE_NO_AUTH}"
   exit 1
 }
 
@@ -78,6 +78,6 @@ CODE_BAD_AUTH=$(curl -s -k -o /dev/null -w "%{http_code}" -H "Authorization: Bea
   echo "Error: Expected 401 for invalid token on /api/me, got ${CODE_BAD_AUTH}"
   exit 1
 }
-echo "-> Auth guards verified (403 without token, 401 with invalid token)"
+echo "-> Auth guards verified (401 without token, 401 with invalid token)"
 
 echo "=== All Authentication & Keycloak integration tests passed! ==="

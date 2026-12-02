@@ -3,25 +3,102 @@
   "realm": "secretshare",
   "displayName": "SecretShare",
   "enabled": true,
-  "sslRequired": "none",
+  "sslRequired": "external",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": false,
   "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "waitIncrementSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "maxDeltaTimeSeconds": 43200,
+  "failureFactor": 5,
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": true,
+      "priority": 10
+    },
+    {
+      "alias": "TERMS_AND_CONDITIONS",
+      "name": "Terms and Conditions",
+      "providerId": "TERMS_AND_CONDITIONS",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 20
+    },
+    {
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 30
+    },
+    {
+      "alias": "UPDATE_PROFILE",
+      "name": "Update Profile",
+      "providerId": "UPDATE_PROFILE",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 40
+    },
+    {
+      "alias": "VERIFY_EMAIL",
+      "name": "Verify Email",
+      "providerId": "VERIFY_EMAIL",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 50
+    },
+    {
+      "alias": "delete_account",
+      "name": "Delete Account",
+      "providerId": "delete_account",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 60
+    },
+    {
+      "alias": "webauthn-register",
+      "name": "Webauthn Register",
+      "providerId": "webauthn-register",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 70
+    },
+    {
+      "alias": "webauthn-register-passwordless",
+      "name": "Webauthn Register Passwordless",
+      "providerId": "webauthn-register-passwordless",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 80
+    }
+  ],
   "clients": [
     {
       "clientId": "secretshare-api",
       "name": "SecretShare API",
-      "description": "SecretShare API Client",
+      "description": "SecretShare browser PKCE client",
       "enabled": true,
       "clientAuthenticatorType": "client-secret",
       "publicClient": true,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "protocol": "openid-connect",
       "fullScopeAllowed": true,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
       "protocolMappers": [
         {
           "name": "secretshare-api-audience",
@@ -36,52 +113,49 @@
         }
       ],
       "redirectUris": [
-        "*",
-        "https://*/*",
-        "http://*/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "http://localhost:*/*",
-        "http://127.0.0.1:*/*",
-        "http://app.localhost/*",
-        "http://app.localhost:*/*",
-        "http://staging-server/*",
-        "http://staging-server:*/*",
-        "http://*.staging-server/*",
-        "http://*.staging-server:*/*",
-        "https://*.staging-server/*",
-        "https://*.staging-server:*/*",
-        "https://*.ts.net/*",
-        "https://*.ts.net:*/*",
-        "http://*.ts.net/*",
-        "http://*.ts.net:*/*"
+        "http://localhost/api/auth/callback/keycloak",
+        "http://localhost:80/api/auth/callback/keycloak",
+        "http://localhost:3000/api/auth/callback/keycloak",
+        "http://127.0.0.1/api/auth/callback/keycloak",
+        "http://127.0.0.1:80/api/auth/callback/keycloak",
+        "http://127.0.0.1:3000/api/auth/callback/keycloak",
+        "https://practica.cojusna.top/api/auth/callback/keycloak",
+        "https://staging.practica.cojusna.top/api/auth/callback/keycloak"
       ],
       "webOrigins": [
-        "*",
-        "+",
         "http://localhost",
+        "http://localhost:80",
+        "http://localhost:3000",
         "http://127.0.0.1",
-        "http://app.localhost",
-        "http://staging-server",
-        "http://*.staging-server",
-        "https://*.staging-server",
-        "https://*.ts.net"
+        "http://127.0.0.1:80",
+        "http://127.0.0.1:3000",
+        "https://practica.cojusna.top",
+        "https://staging.practica.cojusna.top"
       ]
-    }
-  ],
-  "users": [
+    },
     {
-      "username": "testuser",
+      "clientId": "secretshare-test",
+      "name": "SecretShare Automated Test Client",
+      "description": "Direct-access grant client for automated CI smoke/integration tests only",
       "enabled": true,
-      "email": "test@example.com",
-      "firstName": "Test",
-      "lastName": "User",
-      "emailVerified": true,
-      "credentials": [
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "fullScopeAllowed": true,
+      "protocolMappers": [
         {
-          "type": "password",
-          "value": "testpassword123",
-          "temporary": false
+          "name": "secretshare-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "secretshare-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     }

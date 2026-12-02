@@ -89,16 +89,16 @@ class FakeDbSession:
 
 
 class TestKeyEndpoints:
-    async def test_register_without_token_fails_403(self, client):
+    async def test_register_without_token_fails_401(self, client):
         response = await client.post(
             "/keys/register",
             json={"public_key": VALID_SPKI_PEM, "platform": "web"},
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
-    async def test_get_keys_without_token_fails_403(self, client):
+    async def test_get_keys_without_token_fails_401(self, client):
         response = await client.get("/keys/someuser")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     async def test_register_invalid_pem_fails_422(self, client, private_key_pem):
         from app.main import app

@@ -115,10 +115,12 @@ jobs:
               PR_SECRET=$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2- || true)
               KC_SECRET=$(grep '^KEYCLOAK_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)
               AUTH_SEC=$(grep '^AUTH_SECRET=' .env | cut -d= -f2- || true)
+              TEST_USER_PWD=$(grep '^TEST_USER_PASSWORD=' .env | cut -d= -f2- || true)
             fi
             PR_SECRET="${PR_SECRET:-$(openssl rand -hex 16)}"
             KC_SECRET="${KC_SECRET:-$(openssl rand -hex 16)}"
             AUTH_SEC="${AUTH_SEC:-$(openssl rand -hex 32)}"
+            TEST_USER_PWD="${TEST_USER_PWD:-$(openssl rand -hex 24)}"
 
             # Resolve TS_AUTHKEY: prefer environment secret, fallback to host master .env
             set +x
@@ -136,8 +138,9 @@ jobs:
             export AUTH_SECRET="${AUTH_SEC}"
             export TS_AUTHKEY="${AUTH_KEY}"
             export PR_HOSTNAME="${PR_HOSTNAME}"
-            printf "PR_NUMBER=%s\nPOSTGRES_PASSWORD=%s\nKEYCLOAK_ADMIN_PASSWORD=%s\nAUTH_SECRET=%s\nTS_AUTHKEY=%s\nPR_HOSTNAME=%s\n" \
-              "${PR_NUM}" "${PR_SECRET}" "${KC_SECRET}" "${AUTH_SEC}" "${AUTH_KEY}" "${PR_HOSTNAME}" > .env
+            export TEST_USER_PASSWORD="${TEST_USER_PWD}"
+            printf "PR_NUMBER=%s\nPOSTGRES_PASSWORD=%s\nKEYCLOAK_ADMIN_PASSWORD=%s\nAUTH_SECRET=%s\nTS_AUTHKEY=%s\nPR_HOSTNAME=%s\nTEST_USER_PASSWORD=%s\n" \
+              "${PR_NUM}" "${PR_SECRET}" "${KC_SECRET}" "${AUTH_SEC}" "${AUTH_KEY}" "${PR_HOSTNAME}" "${TEST_USER_PWD}" > .env
             set -x
 
             # Ensure Tailscale serve configuration is customized for this PR hostname
@@ -148,9 +151,26 @@ jobs:
               printf '{\n  "TCP": {\n    "443": { "HTTPS": true },\n    "80": { "HTTP": true }\n  },\n  "Web": {\n    "%s:443": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://traefik:80"\n        }\n      }\n    },\n    "%s:80": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://traefik:80"\n        }\n      }\n    }\n  }\n}\n' "${PR_HOSTNAME}" "${PR_HOSTNAME}" > "${WORKTREE_DIR}/tailscale/serve.json"
             fi
 
-            # Ensure Keycloak realm-export has this exact PR hostname in redirect URIs
+            # Add exact PR callback URI and web origin to realm-export.json (no wildcards)
             if [ -f "${WORKTREE_DIR}/keycloak/realm-export.json" ]; then
-              sed -i "s|\"https://\*.ts.net/\*\"|\"https://${PR_HOSTNAME}/*\", \"http://${PR_HOSTNAME}/*\", \"https://*.ts.net/*\"|g" "${WORKTREE_DIR}/keycloak/realm-export.json" || true
+              python3 - "${WORKTREE_DIR}/keycloak/realm-export.json" "${PR_HOSTNAME}" <<'PY'
+import json, sys
+path, host = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    realm = json.load(f)
+callback = f"https://{host}/api/auth/callback/keycloak"
+origin = f"https://{host}"
+for client in realm.get("clients", []):
+    if client.get("clientId") == "secretshare-api":
+        redirects = client.setdefault("redirectUris", [])
+        if callback not in redirects:
+            redirects.append(callback)
+        origins = client.setdefault("webOrigins", [])
+        if origin not in origins:
+            origins.append(origin)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(realm, f, indent=2)
+PY
             fi
 
             echo "=== Building & launching isolated stack ==="
@@ -160,11 +180,11 @@ jobs:
               docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml up -d --build --remove-orphans
             fi
 
-            # Ensure client redirect URIs are active even if realm import was skipped due to existing DB
+            # Ensure exact PR redirect URI is registered even if realm import was skipped due to existing DB
             docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null db psql -U secretshare -d "keycloak_pr_${PR_NUM}" -c \
-              "INSERT INTO redirect_uris (client_id, value) SELECT id, 'https://${PR_HOSTNAME}/*' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='https://${PR_HOSTNAME}/*');" 2>/dev/null || true
+              "INSERT INTO redirect_uris (client_id, value) SELECT id, 'https://${PR_HOSTNAME}/api/auth/callback/keycloak' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='https://${PR_HOSTNAME}/api/auth/callback/keycloak');" 2>/dev/null || true
             docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null db psql -U secretshare -d "keycloak_pr_${PR_NUM}" -c \
-              "INSERT INTO redirect_uris (client_id, value) SELECT id, '*' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='*');" 2>/dev/null || true
+              "DELETE FROM redirect_uris WHERE client_id IN (SELECT id FROM client WHERE client_id='secretshare-api') AND value='*';" 2>/dev/null || true
 
             echo "=== Waiting for Tailscale container to authenticate ==="
             PR_IP=""
@@ -193,7 +213,19 @@ jobs:
             echo "=== Verifying preview deployment health & routing at ${PREVIEW_URL} ==="
             bash "${WORKTREE_DIR}/.github/scripts/wait_services_ready.sh" "${PREVIEW_URL}" "pr-${PR_NUM}" "docker-compose.preview.yml"
 
+            echo "=== Provisioning automated preview test user ==="
+            set +x
+            KEYCLOAK_URL="${PREVIEW_URL}/keycloak" \
+            KEYCLOAK_ADMIN="admin" \
+            KEYCLOAK_ADMIN_PASSWORD="${KC_SECRET}" \
+            TEST_USER_USERNAME="testuser" \
+            TEST_USER_PASSWORD="${TEST_USER_PWD}" \
+            bash "${WORKTREE_DIR}/scripts/provision-keycloak-user.sh" --no-otp
+
             echo "=== Running Preview E2E Test Suite ==="
+            export TEST_USER_PASSWORD="${TEST_USER_PWD}"
+            export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
+            set -x
             bash "${WORKTREE_DIR}/.github/scripts/test_web_routing.sh" "${PREVIEW_URL}" false
             bash "${WORKTREE_DIR}/.github/scripts/test_api_docs.sh" "${PREVIEW_URL}"
             bash "${WORKTREE_DIR}/.github/scripts/test_auth_keycloak.sh" "${PREVIEW_URL}" "${WORKTREE_DIR}/.token_tmp"
@@ -223,7 +255,7 @@ jobs:
           | **API Health Status** | [${PREVIEW_URL}/api/health](${PREVIEW_URL}/api/health) |
           | **Keycloak Admin Console** | [${PREVIEW_URL}/keycloak](${PREVIEW_URL}/keycloak) |
 
-          **OAuth Test Credentials**: \`testuser\` / \`testpassword123\` (Realm: \`secretshare\`, Client: \`secretshare-api\`)  
+          **OAuth Test Client**: \`secretshare-test\` (Realm: \`secretshare\`, Browser Client: \`secretshare-api\`; credentials generated per preview in \`.env\`)  
           🔒 *Secured with Tailscale & Valid Let's Encrypt HTTPS (WebAuthn & Passkeys Enabled)*
           EOF
 
@@ -254,7 +286,7 @@ jobs:
               `- **API Docs / Swagger**: [${apiDocsUrl}](${apiDocsUrl})`,
               `- **Health Check**: \`${healthUrl}\``,
               `- **Keycloak Admin Console**: [${keycloakUrl}](${keycloakUrl}) — user: \`admin\``,
-              `- **OAuth Test User**: \`testuser\` / \`testpassword123\` (Realm: \`secretshare\`, Client: \`secretshare-api\`)`,
+              `- **OAuth Test User**: provisioned in \`.env\` (Realm: \`secretshare\`, Browser Client: \`secretshare-api\`, 2FA TOTP enabled by default for interactive accounts)`,
               "",
               "> *Secured with Tailscale & Valid Let's Encrypt HTTPS (WebAuthn Passkeys Supported).* ",
             ].join("\n");

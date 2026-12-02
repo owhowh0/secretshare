@@ -11,7 +11,7 @@ from .config import Settings, get_settings
 
 logger = logging.getLogger("secretshare.auth")
 
-_bearer = HTTPBearer()
+_bearer = HTTPBearer(auto_error=False)
 
 # Every rejected token gets this one message. Naming the reason — an unknown
 # signing key, a bad audience, an expired token — tells an attacker probing for
@@ -58,7 +58,7 @@ def get_jwks_client(settings: Settings = Depends(get_settings)) -> PyJWKClient:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Security(_bearer),
+    credentials: HTTPAuthorizationCredentials | None = Security(_bearer),
     settings: Settings = Depends(get_settings),
     jwks_client: PyJWKClient = Depends(get_jwks_client),
 ) -> dict:
@@ -66,6 +66,12 @@ async def get_current_user(
     Validates the Bearer JWT against Keycloak's public keys using PyJWT.
     Returns the decoded token claims on success.
     """
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if not settings.keycloak_url or not settings.keycloak_realm:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

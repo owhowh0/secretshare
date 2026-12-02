@@ -13,8 +13,9 @@ pytestmark = pytest.mark.integration
 KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://localhost:80/keycloak").rstrip("/")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "secretshare")
 KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "secretshare-api")
+KEYCLOAK_TOKEN_CLIENT_ID = os.getenv("KEYCLOAK_TOKEN_CLIENT_ID", "secretshare-test")
 TEST_USERNAME = os.getenv("TEST_USER_USERNAME", "testuser")
-TEST_PASSWORD = os.getenv("TEST_USER_PASSWORD", "testpassword123")
+TEST_PASSWORD = os.getenv("TEST_USER_PASSWORD", "")
 TEST_EMAIL = os.getenv("TEST_USER_EMAIL", "test@example.com")
 API_BASE_URL = os.getenv("API_BASE_URL", "")
 REQUIRE_KEYCLOAK = os.getenv("REQUIRE_KEYCLOAK", "").lower() in ("1", "true", "yes")
@@ -69,12 +70,14 @@ async def api_client():
 
 @pytest_asyncio.fixture
 async def user_token() -> str:
+    if not TEST_PASSWORD:
+        pytest.fail("TEST_USER_PASSWORD must be set for live OAuth integration tests.")
     token_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token"
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.post(
             token_url,
             data={
-                "client_id": KEYCLOAK_CLIENT_ID,
+                "client_id": KEYCLOAK_TOKEN_CLIENT_ID,
                 "grant_type": "password",
                 "username": TEST_USERNAME,
                 "password": TEST_PASSWORD,
@@ -99,10 +102,10 @@ class TestOAuthLiveIntegration:
         assert claims.get("email_verified") is True
         assert "sub" in claims
 
-    async def test_missing_token_returns_403(self, api_client):
-        """Missing Authorization header on /me returns 403."""
+    async def test_missing_token_returns_401(self, api_client):
+        """Missing Authorization header on /me returns 401."""
         resp = await api_client.get("/me")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     async def test_invalid_token_returns_401(self, api_client):
         """Malformed token on /me returns 401."""

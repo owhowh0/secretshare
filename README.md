@@ -110,15 +110,20 @@ Compose stops with an error such as `AUTH_SECRET must be set in .env` if a requi
 
 ## Testing Credentials
 
-The system includes pre-provisioned testing accounts imported automatically on startup from [`keycloak/realm-export.json`](keycloak/realm-export.json):
+[`keycloak/realm-export.json`](keycloak/realm-export.json) configures the `secretshare` realm with brute-force protection, explicit redirect URIs, `directAccessGrantsEnabled: false` on the browser PKCE client (`secretshare-api`), and TOTP 2FA (`CONFIGURE_TOTP`) enabled by default for new interactive users. No hard-coded end-user password is stored in the realm export.
 
 ### End-User Account (Browser & API Testing)
-- **Username**: `testuser`
-- **Password**: `testpassword123`
-- **Email**: `test@example.com`
+Provision a user with your `.env` credentials (or create one in the Keycloak Admin Console, which prompts for TOTP 2FA setup on first browser login):
+```bash
+# Interactive user (2FA TOTP required on first login):
+KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh alice '<password>' alice@example.com
+
+# Automated CI/smoke test user (skips OTP prompt for secretshare-test direct grant):
+KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh --no-otp
+```
 - **Realm**: `secretshare`
-- **Client ID**: `secretshare-api`
-- **Flow**: Authorization Code Flow with PKCE
+- **Browser Client ID**: `secretshare-api` (Authorization Code + PKCE, `directAccessGrantsEnabled: false`)
+- **Automated Test Client ID**: `secretshare-test` (direct grant for CI scripts; maps `secretshare-api` audience)
 
 ### Keycloak Administrator Account
 - **Username**: `admin`

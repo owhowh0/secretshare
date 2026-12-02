@@ -104,6 +104,9 @@ jobs:
           POSTGRES_PWD=$(openssl rand -hex 16)
           KC_PWD=$(openssl rand -hex 16)
           AUTH_SEC=$(openssl rand -hex 32)
+          TEST_USER_PWD=$(openssl rand -hex 24)
+          echo "KC_PWD=${KC_PWD}" >> "$GITHUB_ENV"
+          echo "TEST_USER_PWD=${TEST_USER_PWD}" >> "$GITHUB_ENV"
           cat <<EOF > .env
           POSTGRES_USER=secretshare
           POSTGRES_PASSWORD=${POSTGRES_PWD}
@@ -114,11 +117,24 @@ jobs:
           KEYCLOAK_DB=keycloak
           KEYCLOAK_REALM=secretshare
           KEYCLOAK_CLIENT_ID=secretshare-api
+          TEST_USER_PASSWORD=${TEST_USER_PWD}
           EOF
 
       - name: Start Docker services
         run: |
           docker compose up -d --wait db keycloak traefik web api
+
+      - name: Provision automated OAuth test user
+        env:
+          KEYCLOAK_URL: http://localhost:80/keycloak
+          KEYCLOAK_ADMIN: admin
+          KEYCLOAK_ADMIN_PASSWORD: ${{ env.KC_PWD }}
+          KEYCLOAK_REALM: secretshare
+          TEST_USER_USERNAME: testuser
+          TEST_USER_PASSWORD: ${{ env.TEST_USER_PWD }}
+          TEST_USER_EMAIL: test@example.com
+        run: |
+          bash scripts/provision-keycloak-user.sh --no-otp
 
       - name: Verify path-based routing & health
         run: |
@@ -132,8 +148,9 @@ jobs:
           KEYCLOAK_URL: http://localhost:80/keycloak
           KEYCLOAK_REALM: secretshare
           KEYCLOAK_CLIENT_ID: secretshare-api
+          KEYCLOAK_TOKEN_CLIENT_ID: secretshare-test
           TEST_USER_USERNAME: testuser
-          TEST_USER_PASSWORD: testpassword123
+          TEST_USER_PASSWORD: ${{ env.TEST_USER_PWD }}
           TEST_USER_EMAIL: test@example.com
           API_BASE_URL: http://localhost:80/api
           REQUIRE_KEYCLOAK: "1"
