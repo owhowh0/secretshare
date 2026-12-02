@@ -32,10 +32,10 @@ class TestMeEndpoint:
         assert data["email"] == "test@example.com"
         assert data["preferred_username"] == "testuser"
 
-    async def test_no_token_returns_403(self, client):
-        # FastAPI's HTTPBearer returns 403 when the header is missing entirely
+    async def test_no_token_returns_401(self, client):
         r = await client.get("/me")
-        assert r.status_code == 403
+        assert r.status_code == 401
+        assert r.headers.get("WWW-Authenticate") == "Bearer"
 
     async def test_expired_token_returns_401(self, client, private_key_pem):
         token = make_token(private_key_pem, exp_delta=-60)
@@ -86,7 +86,7 @@ class TestErrorHandling:
 
         app.dependency_overrides[get_secret_service] = _crashing_service
         # Reveal requires a signed-in user; without one the request would stop
-        # at the 403 and never reach the crashing service.
+        # at the 401 and never reach the crashing service.
         app.dependency_overrides[get_current_user] = recipient_claims
 
         try:

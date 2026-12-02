@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import urlparse, urlunparse
 
 import jwt
 from jwt import PyJWKClient, PyJWTError
@@ -10,7 +11,7 @@ from .config import Settings, get_settings
 
 logger = logging.getLogger("secretshare.auth")
 
-_bearer = HTTPBearer()
+_bearer = HTTPBearer(auto_error=False)
 
 # Every rejected token gets this one message. Naming the reason — an unknown
 # signing key, a bad audience, an expired token — tells an attacker probing for
@@ -19,6 +20,25 @@ _bearer = HTTPBearer()
 _INVALID_TOKEN_DETAIL = "Invalid or expired token"
 
 _jwks_clients: dict[str, PyJWKClient] = {}
+
+
+def _allowed_issuers(configured_issuer: str) -> list[str]:
+    """Return configured issuer along with standard default-port equivalents (e.g. :80 or :443)."""
+    iss = configured_issuer.rstrip("/")
+    issuers = {iss}
+    parsed = urlparse(iss)
+    if parsed.scheme == "http" and parsed.port == 80:
+        netloc = parsed.hostname or ""
+        issuers.add(urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)).rstrip("/"))
+    elif parsed.scheme == "https" and parsed.port == 443:
+        netloc = parsed.hostname or ""
+        issuers.add(urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)).rstrip("/"))
+    elif parsed.port is None and parsed.hostname:
+        default_port = 80 if parsed.scheme == "http" else (443 if parsed.scheme == "https" else None)
+        if default_port:
+            netloc = f"{parsed.hostname}:{default_port}"
+            issuers.add(urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)).rstrip("/"))
+    return list(issuers)
 
 
 def get_jwks_client(settings: Settings = Depends(get_settings)) -> PyJWKClient:
@@ -38,7 +58,7 @@ def get_jwks_client(settings: Settings = Depends(get_settings)) -> PyJWKClient:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Security(_bearer),
+    credentials: HTTPAuthorizationCredentials | None = Security(_bearer),
     settings: Settings = Depends(get_settings),
     jwks_client: PyJWKClient = Depends(get_jwks_client),
 ) -> dict:
@@ -46,6 +66,12 @@ async def get_current_user(
     Validates the Bearer JWT against Keycloak's public keys using PyJWT.
     Returns the decoded token claims on success.
     """
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if not settings.keycloak_url or not settings.keycloak_realm:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -54,12 +80,13 @@ async def get_current_user(
     token = credentials.credentials
     try:
         signing_key = jwks_client.get_signing_key_from_jwt(token)
-        claims = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["RS256"],
-            audience=settings.keycloak_client_id,
-        )
+        decode_kwargs: dict = {
+            "algorithms": ["RS256"],
+            "audience": settings.keycloak_client_id,
+        }
+        if settings.keycloak_issuer:
+            decode_kwargs["issuer"] = _allowed_issuers(settings.keycloak_issuer)
+        claims = jwt.decode(token, signing_key.key, **decode_kwargs)
         return claims
     except (PyJWKClientConnectionError, ConnectionError) as exc:
         raise HTTPException(

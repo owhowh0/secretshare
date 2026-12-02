@@ -19,9 +19,9 @@ fi
 
 if [ -z "${ACCESS_TOKEN}" ]; then
   REALM="${KEYCLOAK_REALM:-secretshare}"
-  CLIENT_ID="${KEYCLOAK_CLIENT_ID:-secretshare-api}"
+  CLIENT_ID="${KEYCLOAK_TOKEN_CLIENT_ID:-secretshare-test}"
   TEST_USER="${TEST_USER_USERNAME:-testuser}"
-  TEST_PASS="${TEST_USER_PASSWORD:-testpassword123}"
+  TEST_PASS="${TEST_USER_PASSWORD:?TEST_USER_PASSWORD must be set}"
   echo "Acquiring access token for authenticated secret test..."
   KC_TOKEN_RESPONSE=$(curl -s -k -f -m 10 -X POST "${BASE_URL}/keycloak/realms/${REALM}/protocol/openid-connect/token" \
     -H "Content-Type: application/x-www-form-urlencoded" \

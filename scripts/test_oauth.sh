@@ -26,16 +26,17 @@ TRAEFIK_PORT="${TRAEFIK_WEB_PORT:-80}"
 
 # If KEYCLOAK_URL uses docker-internal hostname (e.g. http://keycloak:8080/...), map to localhost via Traefik
 if [[ "${KEYCLOAK_URL:-}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then
-  export KEYCLOAK_URL="http://127.0.0.1:${TRAEFIK_PORT}${KEYCLOAK_PATH:-/keycloak}"
+  export KEYCLOAK_URL="http://localhost:${TRAEFIK_PORT}${KEYCLOAK_PATH:-/keycloak}"
 else
-  export KEYCLOAK_URL="${KEYCLOAK_URL:-http://127.0.0.1:${TRAEFIK_PORT}/keycloak}"
+  export KEYCLOAK_URL="${KEYCLOAK_URL:-http://localhost:${TRAEFIK_PORT}/keycloak}"
 fi
 
 export API_BASE_URL="${API_BASE_URL:-}"
 export KEYCLOAK_REALM="${KEYCLOAK_REALM:-secretshare}"
 export KEYCLOAK_CLIENT_ID="${KEYCLOAK_CLIENT_ID:-secretshare-api}"
+export KEYCLOAK_TOKEN_CLIENT_ID="${KEYCLOAK_TOKEN_CLIENT_ID:-secretshare-test}"
 export TEST_USER_USERNAME="${TEST_USER_USERNAME:-testuser}"
-export TEST_USER_PASSWORD="${TEST_USER_PASSWORD:-testpassword123}"
+export TEST_USER_PASSWORD="${TEST_USER_PASSWORD:?TEST_USER_PASSWORD must be set (run scripts/init-env.sh)}"
 export TEST_USER_EMAIL="${TEST_USER_EMAIL:-test@example.com}"
 export REQUIRE_KEYCLOAK=1
 
@@ -60,6 +61,7 @@ if ! curl -s -f -o /dev/null "${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}"; then
   exit 1
 fi
 
-echo "Keycloak is online! Running live integration tests..."
+echo "Keycloak is online! Provisioning automated test user and running live integration tests..."
+KEYCLOAK_URL="${KEYCLOAK_URL}" bash "${SCRIPT_DIR}/provision-keycloak-user.sh" --no-otp "${TEST_USER_USERNAME}" "${TEST_USER_PASSWORD}" "${TEST_USER_EMAIL}"
 "${PYTHON_BIN}" -m pytest -v -m integration api/tests/test_oauth_integration.py
 echo "=== All OAuth live integration tests passed! ==="
