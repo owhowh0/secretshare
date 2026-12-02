@@ -55,22 +55,17 @@ jobs:
             git clean -fd </dev/null
 
             echo "=== Ensuring .env with random secrets and non-conflicting ports ==="
+            NEED_PORTS=false
             if [ ! -f .env ]; then
               DOCKER_NETWORK="bridge" sh scripts/init-env.sh </dev/null
-              PORTS=$(python3 -c '
-                import socket
-                def pick(p):
-                    for port in (p, 0):
-                        s = socket.socket()
-                        try:
-                            s.bind(("", port))
-                            return s.getsockname()[1]
-                        except OSError:
-                            pass
-                        finally:
-                            s.close()
-                print(pick(8081), pick(8082), pick(5433), pick(6380))
-              ')
+              NEED_PORTS=true
+            elif [ "$(grep '^TRAEFIK_WEB_PORT=' .env | cut -d= -f2- || true)" = "80" ] && \
+                 [ -z "$(docker ps -q -f "label=com.docker.compose.project=${PROJECT}")" ]; then
+              NEED_PORTS=true
+            fi
+
+            if [ "${NEED_PORTS}" = "true" ]; then
+              PORTS=$(python3 "${REPO_DIR}/scripts/pick-free-ports.py" 8081 8082 5433 6380)
               read -r WEB_PORT DASH_PORT PG_PORT RD_PORT <<< "${PORTS}"
               sed -i \
                 -e "s|^TRAEFIK_WEB_PORT=.*|TRAEFIK_WEB_PORT=${WEB_PORT}|" \
