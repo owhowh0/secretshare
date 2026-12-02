@@ -1,0 +1,111 @@
+name: Manual Smoke Test (Staging Server)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git branch or tag to test (defaults to workflow branch)
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: manual-smoke-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  manual-smoke:
+    name: Ephemeral Docker Compose Smoke Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Spin up isolated compose, run smoke tests, and tear down
+        env:
+          TARGET_REF: ${{ inputs.ref || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'root@staging-server' }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          tailscale ssh "${SSH_TARGET}" \
+            "TARGET_REF='${TARGET_REF}' RUN_ID='${RUN_ID}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF' | tee smoke.log
+            set -euo pipefail
+            WORK_DIR=$(mktemp -d "/tmp/secretshare-smoke-${RUN_ID}.XXXXXX")
+            PROJECT="smoke-${RUN_ID}"
+            SMOKE_NET="${PROJECT}-net"
+
+            cleanup() {
+              echo "=== Tearing down ${PROJECT} and cleaning ${WORK_DIR} ==="
+              if [ -f "${WORK_DIR}/docker-compose.smoke.yml" ]; then
+                docker compose -p "${PROJECT}" -f "${WORK_DIR}/docker-compose.yml" -f "${WORK_DIR}/docker-compose.smoke.yml" down -v --remove-orphans </dev/null || true
+              fi
+              rm -rf "${WORK_DIR}"
+            }
+            trap cleanup EXIT
+
+            echo "=== Cloning ${GITHUB_REPO}@${TARGET_REF} into ${WORK_DIR} ==="
+            git clone --depth 1 --branch "${TARGET_REF}" "https://github.com/${GITHUB_REPO}.git" "${WORK_DIR}" </dev/null
+            cd "${WORK_DIR}"
+
+            echo "=== Generating isolated .env with random secrets and free ports ==="
+            DOCKER_NETWORK="bridge" sh scripts/init-env.sh </dev/null
+
+            PORTS=$(python3 -c 'import socket; s=[socket.socket() for _ in range(4)]; [x.bind(("127.0.0.1",0)) for x in s]; p=[x.getsockname()[1] for x in s]; [x.close() for x in s]; print(*p)')
+            read -r WEB_PORT DASH_PORT PG_PORT RD_PORT <<< "${PORTS}"
+            sed -i \
+              -e "s|^TRAEFIK_WEB_PORT=.*|TRAEFIK_WEB_PORT=${WEB_PORT}|" \
+              -e "s|^TRAEFIK_DASHBOARD_PORT=.*|TRAEFIK_DASHBOARD_PORT=${DASH_PORT}|" \
+              -e "s|^POSTGRES_PORT=.*|POSTGRES_PORT=${PG_PORT}|" \
+              -e "s|^REDIS_PORT=.*|REDIS_PORT=${RD_PORT}|" \
+              .env
+
+            printf '%s\n' \
+              'services:' \
+              '  traefik:' \
+              '    command:' \
+              '      - "--providers.docker=true"' \
+              '      - "--providers.docker.exposedbydefault=false"' \
+              "      - \"--providers.docker.network=${SMOKE_NET}\"" \
+              "      - '--providers.docker.constraints=Label(\`com.docker.compose.project\`,\`${PROJECT}\`)'" \
+              '      - "--entrypoints.web.address=:80"' \
+              '' \
+              'networks:' \
+              '  traefik-net:' \
+              "    name: ${SMOKE_NET}" \
+              '    external: false' \
+              > "${WORK_DIR}/docker-compose.smoke.yml"
+
+            echo "=== Starting isolated ${PROJECT} stack on http://localhost:${WEB_PORT} ==="
+            docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.smoke.yml up -d --build --wait --remove-orphans </dev/null
+
+            BASE_URL="http://localhost:${WEB_PORT}"
+            set -a
+            . "${WORK_DIR}/.env"
+            set +a
+
+            echo "=== Waiting for services at ${BASE_URL} ==="
+            bash .github/scripts/wait_services_ready.sh "${BASE_URL}" "${PROJECT}" "docker-compose.yml" </dev/null
+
+            echo "=== Provisioning automated OAuth test user ==="
+            KEYCLOAK_URL="${BASE_URL}/keycloak" bash scripts/provision-keycloak-user.sh --no-otp </dev/null
+
+            echo "=== Running E2E smoke test suite ==="
+            export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
+            bash .github/scripts/test_web_routing.sh "${BASE_URL}" false </dev/null
+            bash .github/scripts/test_api_docs.sh "${BASE_URL}" </dev/null
+            bash .github/scripts/test_auth_keycloak.sh "${BASE_URL}" "${WORK_DIR}/.token_tmp" </dev/null
+            bash .github/scripts/test_secret_lifecycle.sh "${BASE_URL}" "${WORK_DIR}/.token_tmp" </dev/null
+
+            echo "=== All manual smoke tests passed! ==="
+          EOF
+          grep -q "All manual smoke tests passed!" smoke.log || {
+            echo "::error::Manual smoke script exited before all smoke tests completed"
+            exit 1
+          }
