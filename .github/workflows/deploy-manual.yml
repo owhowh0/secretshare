@@ -37,7 +37,7 @@ jobs:
             "TARGET_REF='${TARGET_REF}' GITHUB_REPO='${GITHUB_REPO}' bash -s" << 'EOF' | tee deploy-manual.log
             set -euo pipefail
             REPO_DIR="${HOME}/secretshare"
-            PROJECT="secretshare-home"
+            PROJECT="secretshare-${USER}"
             HOME_NET="${PROJECT}-net"
 
             if [ ! -d "${REPO_DIR}/.git" ]; then
@@ -122,7 +122,7 @@ jobs:
             echo "=== Persistent deploy (${PROJECT}) and all tests passed! ==="
             echo "Running URL on host: ${BASE_URL} (project: ${PROJECT}, dir: ${REPO_DIR})"
           EOF
-          grep -q "Persistent deploy (secretshare-home) and all tests passed!" deploy-manual.log || {
+          grep -q "and all tests passed!" deploy-manual.log || {
             echo "::error::Manual deploy script exited before verification tests completed"
             exit 1
           }
