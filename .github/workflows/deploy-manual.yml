@@ -29,7 +29,7 @@ jobs:
       - name: Deploy persistent stack in $HOME and run verification tests
         env:
           TARGET_REF: ${{ inputs.ref || github.ref_name }}
-          SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'root@staging-server' }}
+          SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'devuser@staging-server' }}
           GITHUB_REPO: ${{ github.repository }}
         run: |
           set -o pipefail
