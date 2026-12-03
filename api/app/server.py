@@ -10,6 +10,7 @@ def main() -> None:
         host="0.0.0.0",
         port=8000,
         proxy_headers=False,
+        server_header=False,
         log_config=build_logging_config(get_settings().log_level),
     )
 

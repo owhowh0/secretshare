@@ -135,6 +135,42 @@ class TestMeEndpoint:
         r = await client.get("/me", headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 401
 
+    async def test_wrong_issuer_returns_401(self, client, private_key_pem):
+        token = make_token(private_key_pem, iss="http://evil.example.com/realms/fake")
+        r = await client.get("/me", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 401
+        assert r.json()["detail"] == "Invalid or expired token"
+
+    async def test_issuer_with_default_port_is_accepted(self, client, private_key_pem):
+        from tests.conftest import TEST_REALM
+
+        token = make_token(
+            private_key_pem,
+            iss=f"http://keycloak:80/realms/{TEST_REALM}",
+        )
+        # TEST_KEYCLOAK_URL in conftest is http://keycloak:8080; override issuer to :80 equivalent
+        from app.core.config import Settings, get_settings
+        from app.main import app
+        from tests.conftest import TEST_CLIENT_ID, TEST_KEYCLOAK_URL
+
+        previous = app.dependency_overrides.get(get_settings)
+        app.dependency_overrides[get_settings] = lambda: Settings(
+            _env_file=None,
+            environment="testing",
+            keycloak_url=TEST_KEYCLOAK_URL,
+            keycloak_realm=TEST_REALM,
+            keycloak_client_id=TEST_CLIENT_ID,
+            keycloak_issuer=f"http://keycloak/realms/{TEST_REALM}",
+        )
+        try:
+            r = await client.get("/me", headers={"Authorization": f"Bearer {token}"})
+            assert r.status_code == 200
+        finally:
+            if previous is not None:
+                app.dependency_overrides[get_settings] = previous
+            else:
+                app.dependency_overrides.pop(get_settings, None)
+
     async def test_unknown_kid_returns_401(self, client, private_key_pem):
         # Token is signed with our key but claims a kid that isn't in the JWKS
         token = make_token(private_key_pem, kid="unknown-kid-xyz")
@@ -226,6 +262,10 @@ class TestSecurityHeaders:
     async def test_normal_route_has_strict_csp(self, client):
         r = await client.get("/health")
         assert r.status_code == 200
+        assert r.headers.get("content-security-policy") == "default-src 'none'; frame-ancestors 'none'"
+
+    async def test_docs_csp_not_applied_to_other_paths(self, client):
+        r = await client.get("/secrets/docs")
         assert r.headers.get("content-security-policy") == "default-src 'none'; frame-ancestors 'none'"
 
     async def test_docs_route_allows_swagger_ui_assets(self, client):

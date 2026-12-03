@@ -69,6 +69,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "${MODE}" = "interactive" ] && [ "${#POSITIONAL[@]}" -gt 0 ]; then
+  MODE="single"
+fi
+
 DEFAULT_KC_PORT="${KEYCLOAK_HOST_PORT:-${TRAEFIK_WEB_PORT:-80}}"
 KC_URL_DEFAULT="${KEYCLOAK_URL:-http://127.0.0.1:${DEFAULT_KC_PORT}/keycloak}"
 if [[ "${KC_URL_DEFAULT}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then

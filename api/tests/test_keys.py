@@ -99,6 +99,29 @@ class TestKeyEndpoints:
         response = await client.get("/keys/someuser")
         assert response.status_code == 401
 
+    async def test_get_keys_with_invalid_token_fails_401(self, client):
+        response = await client.get(
+            "/keys/someuser",
+            headers={"Authorization": "Bearer not.a.jwt"},
+        )
+        assert response.status_code == 401
+
+    async def test_unknown_recipient_404_does_not_echo_input(self, client, private_key_pem):
+        from app.main import app
+
+        fake_db = FakeDbSession()
+        app.dependency_overrides[get_db] = lambda: fake_db
+        try:
+            token = make_token(private_key_pem)
+            response = await client.get(
+                "/keys/<script>x</script>",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert response.status_code == 404
+            assert "<script>" not in response.text
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+
     async def test_register_invalid_pem_fails_422(self, client, private_key_pem):
         from app.main import app
 
@@ -156,3 +179,39 @@ class TestKeyEndpoints:
             assert missing_res.json()["detail"] == "No active device keys found for this recipient."
         finally:
             app.dependency_overrides.pop(get_db, None)
+
+
+class TestUserCreationRace:
+    async def test_concurrent_first_registration_reuses_existing_user(self):
+        """Concurrent first registrations hit uq_users_platform_user; reuse the winner's row."""
+        from app.services.keys import KeyService
+        from sqlalchemy.exc import IntegrityError
+
+        existing = User(platform="web", platform_user_id="alice")
+
+        class RacingDb:
+            def __init__(self):
+                self.selects = 0
+                self.rolled_back = False
+
+            def add(self, obj):
+                pass
+
+            async def flush(self):
+                raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+            async def rollback(self):
+                self.rolled_back = True
+
+            async def execute(self, statement):
+                self.selects += 1
+                result = MagicMock()
+                result.scalar_one_or_none.return_value = None
+                result.scalar_one.return_value = existing
+                return result
+
+        db = RacingDb()
+        user = await KeyService(db).get_or_create_user("alice", platform="web")
+        assert user is existing
+        assert db.rolled_back
+        assert db.selects == 2

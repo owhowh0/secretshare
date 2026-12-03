@@ -20,6 +20,8 @@ const securityHeaders = [
 ]
 
 const nextConfig: NextConfig = {
+  // Drops "X-Powered-By: Next.js" (ZAP alert 10037).
+  poweredByHeader: false,
   basePath: process.env.NEXT_PUBLIC_BASE_PATH ?? '',
   trailingSlash: true,
   skipTrailingSlashRedirect: true,
