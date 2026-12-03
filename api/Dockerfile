@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.7
-
 # -----------------------------------------------------------------------------
 # Stage 1: Dependency builder
 # -----------------------------------------------------------------------------
@@ -20,10 +18,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy ONLY requirements.txt to maximize Docker layer cache hits
 COPY requirements.txt .
 
-# Install dependencies utilizing BuildKit pip cache mount
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip setuptools wheel && \
-    pip install -r requirements.txt
+# Install dependencies without BuildKit-only cache mounts so classic Docker builders work too
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir -r requirements.txt
 
 # -----------------------------------------------------------------------------
 # Stage 2: Lean runtime
