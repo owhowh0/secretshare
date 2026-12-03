@@ -89,8 +89,8 @@ class TestDockerImage:
         cmd = next(line for line in self.dockerfile.splitlines() if line.startswith("CMD"))
 
         assert "python -m app.db.migrate &&" in cmd
-        assert cmd.index("app.db.migrate") < cmd.index("uvicorn")
-        assert "exec uvicorn" in cmd
+        assert cmd.index("app.db.migrate") < cmd.index("app.server")
+        assert "exec python -m app.server" in cmd
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")

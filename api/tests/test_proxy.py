@@ -5,11 +5,12 @@ the rate limiter and audit see the forwarded client instead, and that nobody
 can pick their own address by sending X-Forwarded-For.
 """
 
-import re
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import yaml
+from app import server
 from app.api.routes.secrets import get_audit_service, get_secret_service
 from app.core.config import Settings, get_settings
 from app.core.proxy import TrustedProxyMiddleware
@@ -254,12 +255,15 @@ class TestDeploymentWiring:
 
         assert Settings(_env_file=None, trusted_proxies=value).trusted_proxies == PRIVATE
 
-    def test_uvicorn_leaves_forwarded_headers_to_the_app(self):
-        dockerfile = (REPO_ROOT / "api" / "Dockerfile").read_text(encoding="utf-8")
-        cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+    def test_uvicorn_leaves_forwarded_headers_to_the_app(self, monkeypatch):
+        run = Mock()
+        monkeypatch.setattr(server.uvicorn, "run", run)
 
-        assert "--no-proxy-headers" in cmd
-        assert re.search(r"--proxy-headers\b", cmd.replace("--no-proxy-headers", "")) is None
+        server.main()
+
+        run.assert_called_once()
+        assert run.call_args.args == ("app.main:app",)
+        assert run.call_args.kwargs["proxy_headers"] is False
 
     def test_preview_traefik_keeps_sidecar_forwarded_headers(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "deploy-preview.yml").read_text(

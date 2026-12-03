@@ -69,10 +69,9 @@ class AuditService:
             async with self._session_factory() as session:
                 session.add(event)
                 await session.commit()
-        except Exception:
+        except Exception as exc:
             logger.error(
-                "Audit write failed for event_type=%s prefix=%s",
+                "Audit write failed for event_type=%s (%s)",
                 event_type,
-                event.payload_id_prefix,
-                exc_info=True,
+                type(exc).__name__,
             )

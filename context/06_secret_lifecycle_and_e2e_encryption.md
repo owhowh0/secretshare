@@ -33,26 +33,9 @@ A secret is **addressed to one recipient** (a Keycloak username) and **encrypted
 
 ---
 
-## 2. API Reference (current)
+## 2. API Reference
 
-| Method & Path | Auth | Body | Response | Notes |
-| :--- | :---: | :--- | :--- | :--- |
-| `POST /api/keys/register` | Bearer | `{public_key (SPKI PEM), platform, label?}` | `DeviceKeyItem` 201 | User is get-or-created from `preferred_username` (falls back to `sub`). |
-| `GET /api/keys/{user_id}` | none | — | `{user_id, keys[]}` or 404 | Public keys only. Unauthenticated (see known issues). |
-| `POST /api/secrets` | none required | `{recipient_id, encrypted_keys[≥1], iv, ciphertext, ttl_seconds?}` | 201 `{payload_id, ttl_seconds, expires_at}` | Create rate limit. `ciphertext` ≤ `MAX_PAYLOAD_BYTES` **UTF-8 bytes**. TTL within `SECRET_TTL_MIN/MAX_SECONDS`. |
-| `POST /api/secrets/exists` | none | `{payload_id}` | `{exists: bool}` | Non-destructive. Retrieve rate limit. (Was `GET /secrets/{id}/exists` until PR #27.) |
-| `POST /api/secrets/reveal` | **Bearer** | `{payload_id}` | 200 envelope / 403 / 404 | 403 = caller isn't `recipient_id`, and the secret is **kept**. 404 = unknown, burned or expired (indistinguishable). |
-| `GET /api/me` | Bearer | — | token claims | Wiring check. |
-| `GET /api/health` | none | — | `{"status":"ok"}` | |
-
-Error mapping lives in `api/app/api/errors.py`:
-- `SecretNotFoundError` → 404 `"Secret not found or already retrieved"`
-- `SecretAccessDeniedError` → 403
-- `InvalidSecretTTLError` → 422
-- `SecretStoreUnavailableError` → 503 + `Retry-After: 5`
-- `RequestValidationError` → 422 with `input` stripped
-
-There is deliberately **no `SecretExpiredError`** (see invariant 5).
+See the [API contract](../api/docs/architecture/api-contract.md) for routes, inputs, and responses. The [error handlers](../api/app/api/errors.py) map `SecretNotFoundError` to the same reveal response for unknown, expired, and consumed secrets (invariant 5).
 
 ---
 

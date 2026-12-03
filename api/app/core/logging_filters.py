@@ -1,10 +1,8 @@
 """Log filters that keep capability-bearing identifiers out of log files.
 
-`POST /secrets/reveal` keeps the payload id in the request body, so the access
-log no longer sees it. This filter is defence in depth for everything that route
-change cannot reach: an old bookmarked `GET /secrets/<id>` link that still hits
-the API, a future route that puts an id in a path, and the exception handler
-that logs `request.url.path`.
+Reveal and existence requests carry the payload id in the body. The filter also
+scrubs id-bearing paths from access and diagnostic logs and removes access-log
+query strings.
 """
 
 import logging
@@ -13,7 +11,9 @@ import re
 # Any /secrets/ path segment that is not one of the known, id-free routes.
 # `token_urlsafe(32)` yields 43 base64url characters, but the pattern is kept
 # broad on purpose: anything id-shaped in that position is redacted.
-_SECRET_PATH = re.compile(r"(/secrets/)(?!reveal\b)[A-Za-z0-9_\-]+")
+_SECRET_PATH = re.compile(
+    r"(/secrets/)(?!(?:reveal|exists)(?=[^A-Za-z0-9_-]|$))[A-Za-z0-9_-]+"
+)
 
 REDACTED = r"\1<redacted>"
 
@@ -22,6 +22,14 @@ class RedactSecretPaths(logging.Filter):
     """Rewrites secret ids out of a record before any handler formats it."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            record.name == "uvicorn.access"
+            and isinstance(record.args, tuple)
+            and len(record.args) == 5
+            and isinstance(record.args[2], str)
+        ):
+            client, method, target, version, status = record.args
+            record.args = (client, method, target.partition("?")[0], version, status)
         if isinstance(record.msg, str):
             record.msg = _SECRET_PATH.sub(REDACTED, record.msg)
 
