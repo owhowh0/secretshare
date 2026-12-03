@@ -26,7 +26,16 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   async rewrites() {
     const apiTarget = process.env.INTERNAL_API_URL || 'http://api:8000'
+    const keycloakTarget = process.env.INTERNAL_KEYCLOAK_URL || 'http://keycloak:8080'
     return [
+      {
+        source: '/keycloak',
+        destination: `${keycloakTarget}/keycloak`,
+      },
+      {
+        source: '/keycloak/:path*',
+        destination: `${keycloakTarget}/keycloak/:path*`,
+      },
       {
         source: '/api/keys/:path*',
         destination: `${apiTarget}/keys/:path*`,
@@ -56,8 +65,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Applied to every route, so a new page cannot forget them.
-        source: '/:path*',
+        // Applied to app routes; /keycloak sets its own security & frame policies.
+        source: '/((?!keycloak(?:/|$)).*)',
         headers: securityHeaders,
       },
     ]
