@@ -4,7 +4,10 @@
 
 Historically, `main` received direct pushes (8 direct commits out of 33) and PRs were merged with failing tests (e.g., PR #22 and PR #23 landed on `main` despite failing "Run tests" steps). Commit `a27bfae` was pushed directly to `main` and broke CI (run `35844926994`).
 
-To prevent broken builds, test regressions, and unreviewed code from entering production, strict GitHub Branch Protection Rulesets are enforced on `main`.
+To prevent broken builds, test regressions, and unreviewed code from entering production, the project targets strict GitHub Branch Protection Rulesets on `main`.
+
+> [!NOTE]
+> Activation of this ruleset on `main` requires repository administrator access in GitHub Settings (`gh api repos/owhowh0/secretshare/branches/main/protection` / `rulesets` showed no active rule as of 2026-12-03 because the release branch owner account has `admin: false`). A repository admin must apply the configuration below once the combined PR checks appear.
 
 ---
 
@@ -20,6 +23,7 @@ To prevent broken builds, test regressions, and unreviewed code from entering pr
      - `Run API tests` ([`test-api.yml`](../../../.github/workflows/test-api.yml))
      - `Run OAuth live integration tests` ([`test-api.yml`](../../../.github/workflows/test-api.yml))
      - `Run TLS tests` ([`test-tls.yml`](../../../.github/workflows/test-tls.yml))
+     - `Run web tests` ([`test-web.yml`](../../../.github/workflows/test-web.yml))
      - `Secret scanning (Gitleaks)` ([`security.yml`](../../../.github/workflows/security.yml))
      - `Python dependency audit (pip-audit)` ([`security.yml`](../../../.github/workflows/security.yml))
      - `Frontend dependency audit (bun audit)` ([`security.yml`](../../../.github/workflows/security.yml))
@@ -44,11 +48,12 @@ To https://github.com/owhowh0/secretshare.git
 error: failed to push some refs to 'https://github.com/owhowh0/secretshare.git'
 ```
 
-### Pull Request Status Check Gate:
+### Expected Pull Request Status Check Gate:
 All PRs targeting `main` must show green status indicators on all required jobs:
-- `Test API / Run API tests` ✅
-- `Test API / Run OAuth live integration tests` ✅
-- `Test TLS / Run TLS tests` ✅
-- `Security & Dependency Audit / Secret scanning (Gitleaks)` ✅
-- `Security & Dependency Audit / Python dependency audit (pip-audit)` ✅
-- `Security & Dependency Audit / Frontend dependency audit (bun audit)` ✅
+- `Test API / Run API tests`
+- `Test API / Run OAuth live integration tests`
+- `Test TLS / Run TLS tests`
+- `Test Web / Run web tests`
+- `Security & Dependency Audit / Secret scanning (Gitleaks)`
+- `Security & Dependency Audit / Python dependency audit (pip-audit)`
+- `Security & Dependency Audit / Frontend dependency audit (bun audit)`

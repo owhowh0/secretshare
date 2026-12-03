@@ -6,9 +6,10 @@ Five GitHub Actions workflows live in `.github/workflows/`. Tests, security audi
 | :--- | :--- | :--- |
 | `test-api.yml` | PRs; pushes to `main`, `develop`, `feat/**` | Ruff linting, unit/security tests, OAuth live tests, coverage & JUnit artifacts |
 | `test-tls.yml` | same | `tests/test_tls.py` only, coverage & JUnit artifacts |
-| `security.yml` | same | Gitleaks secret scan, `pip-audit` for API, `bun audit` for web |
+| `test-web.yml` | PRs; all pushes | Next.js typegen, `tsc`, crypto unit tests, production build, CSP tests, JUnit artifacts |
+| `security.yml` | PRs; pushes to `main`, `develop`, `feat/**` | Gitleaks secret scan, `pip-audit` for API, `bun audit` for web |
 | `deploy-preview.yml` | PR opened / synchronize / reopened / closed | Per-PR preview on `staging-server` plus the smoke battery; teardown on close |
-| `deploy-staging.yml` | **`workflow_dispatch` only**, on `main` | Rebuilds `docker-compose.yml` as project `staging` on staging host with smoke verification |
+| `deploy-manual.yml` | **`workflow_dispatch` only** | Manual Tailscale SSH deploy and smoke verification |
 
 ---
 
@@ -70,10 +71,10 @@ All scripts take the base URL and use `curl -k`.
 
 | Script | Checks |
 | :--- | :--- |
-| `wait_services_ready.sh` | Polls `/`, `/api/health` and `/keycloak/realms/secretshare` until all return 200. Dumps diagnostics on timeout. |
+| `wait_services_ready.sh` | Polls `/`, `/api/health/ready` and `/keycloak/realms/secretshare` until all return 200. Dumps diagnostics on timeout. |
 | `test_web_routing.sh` | HTML and Next.js asset delivery |
-| `test_api_docs.sh` | `/api/health`, `/api/docs`, `/api/openapi.json` |
-| `test_auth_keycloak.sh` | NextAuth providers, OIDC discovery, password grant for `testuser` (the token is saved for the next script), `/api/me`, 403 without a token, 401 with a bad token |
+| `test_api_docs.sh` | `/api/health`, `/api/health/ready`, `/api/docs`, `/api/openapi.json` |
+| `test_auth_keycloak.sh` | NextAuth providers, OIDC discovery, password grant via `secretshare-test` (the token is saved for the next script), `/api/me`, 401 without a token, 401 with a bad token |
 | `test_secret_lifecycle.sh` | (1) Recipient lifecycle: create for `testuser` → reveal 200 → second reveal 404. (2) **Denied reveals don't burn:** a secret addressed to `someone-else-e2e` gets 403 twice as `testuser`, `POST /api/secrets/exists` still says `true`, an unauthenticated reveal gets 401/403, and the secret still exists. (3) TTL: 3600 → 201 with `expires_at`; 10 and 86401 → 422. |
 
 The scripts build envelopes with fixed dummy key material (the server never inspects it). When the create/reveal contract changes, update `envelope()` in `test_secret_lifecycle.sh`.
@@ -82,20 +83,21 @@ Rate limits are per client IP (10 creates per minute). All smoke requests come f
 
 ---
 
-## 5. `deploy-staging.yml`
-Manual only, restricted to `main`. It syncs `/opt/secretshare` hard to `origin/main` (`fetch`, `checkout -B`, `reset --hard`, `clean -fd`), initializes `.env` via `scripts/init-env.sh` if missing, starts the stack with `docker compose -p staging up -d --build`, and executes post-deployment smoke verification (`wait_services_ready.sh`, `curl /api/health`, and `test_web_routing.sh`). All heredoc commands redirect stdin (`</dev/null`) to avoid hung execution.
+## 5. Legacy `deploy-staging.yml` (Retired) & `deploy-manual.yml`
+The legacy `deploy-staging.yml` workflow was retired in favor of running the base `docker-compose.yml` stack locally for the exam demo (T6). `deploy-manual.yml` remains available for manual Tailscale SSH deployments.
 
 ---
 
 ## 6. Branch Protection & Merge Policies
 
-Enforced on `main` to prevent broken builds and unreviewed changes:
+Targets `main` (requires repository admin activation in GitHub Settings) to prevent broken builds and unreviewed changes:
 - Direct pushes to `main` are rejected.
 - All merges require a Pull Request with approved reviews.
 - Mandatory status checks before merge:
   - `Run API tests`
   - `Run OAuth live integration tests`
   - `Run TLS tests`
+  - `Run web tests`
   - `Secret scanning (Gitleaks)`
   - `Python dependency audit (pip-audit)`
   - `Frontend dependency audit (bun audit)`

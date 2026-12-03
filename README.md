@@ -82,9 +82,12 @@ docker network inspect traefik-net >/dev/null 2>&1 || docker network create trae
 docker compose up -d --build --wait
 
 curl -fsS http://localhost/api/health/ready
+
+# Provision the local demo user using TEST_USER_PASSWORD from .env (skips TOTP prompt)
+bash scripts/provision-keycloak-user.sh --no-otp
 ```
 
-Open `http://localhost/` and sign in with the [demo account](#end-user-account-browser--api-testing). Send a test secret to `testuser`, open its link in the signed-in browser, and reveal it. Opening the link again should show that the secret is unavailable. Use `docker compose down` when finished.
+Open `http://localhost/` and sign in as `testuser` using `TEST_USER_PASSWORD` from `.env` (or provision interactive 2FA users via `bash scripts/provision-keycloak-user.sh`). Send a test secret to `testuser`, open its link in the signed-in browser, and reveal it. Opening the link again should show that the secret is unavailable. Use `docker compose down` when finished.
 
 ### Development and Deployment
 
@@ -103,13 +106,16 @@ Compose requires `AUTH_SECRET`, `POSTGRES_PASSWORD`, and `KEYCLOAK_ADMIN_PASSWOR
 [`keycloak/realm-export.json`](keycloak/realm-export.json) configures the `secretshare` realm with brute-force protection, explicit redirect URIs, `directAccessGrantsEnabled: false` on the browser PKCE client (`secretshare-api`), and TOTP 2FA (`CONFIGURE_TOTP`) enabled by default for new interactive users. No hard-coded end-user password is stored in the realm export.
 
 ### End-User Account (Browser & API Testing)
-Provision a user with your `.env` credentials (or create one in the Keycloak Admin Console, which prompts for TOTP 2FA setup on first browser login):
+Provision users with generated or `.env` credentials after the stack starts (or create one in the Keycloak Admin Console, which prompts for TOTP 2FA setup on first browser login):
 ```bash
-# Interactive user (2FA TOTP required on first login):
-KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh alice '<password>' alice@example.com
+# Single user with TOTP 2FA required on first browser login:
+bash scripts/provision-keycloak-user.sh alice '<password>' alice@example.com
 
-# Automated CI/smoke test user (skips OTP prompt for secretshare-test direct grant):
-KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh --no-otp
+# Interactive 3-user setup (alice, bob, carol) with generated passwords:
+bash scripts/provision-keycloak-user.sh
+
+# Automated demo / CI user (uses TEST_USER_PASSWORD from .env, skips OTP prompt):
+bash scripts/provision-keycloak-user.sh --no-otp
 ```
 - **Realm**: `secretshare`
 - **Browser Client ID**: `secretshare-api` (Authorization Code + PKCE, `directAccessGrantsEnabled: false`)
@@ -201,8 +207,8 @@ SecretShare implements zero-knowledge encryption directly inside the browser usi
 
 - Device private keys are extractable. The design trusts the JavaScript served to the browser and the browser environment storing those keys.
 - The API sees routing metadata, including the recipient, TTL, and ciphertext size. Authorization uses recipient ownership.
-- JWT issuer validation and realm hardening are tracked under T12 and T13 in [TODO.md](TODO.md). The imported realm contains a demo account, so use that account only on a disposable stack.
-- Permanent staging has no recorded successful deployment. The base Compose stack is the local demo path.
+- JWT issuer validation uses `KEYCLOAK_ISSUER` (normalizing default `:80`/`:443` equivalents) and the imported realm configures explicit redirect URIs, `bruteForceProtected`, `sslRequired: external`, and no hard-coded end-user password.
+- Permanent legacy staging (`deploy-staging.yml`) was retired because it failed on the remote host; the local Docker Compose stack is the primary exam deployment path (with `deploy-manual.yml` available for manual Tailscale deployment).
 
 ## Security Improvements
 
@@ -309,9 +315,9 @@ GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows
    - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale.
    - Provides full HTTPS on a dedicated subdomain (`https://pr-<N>.<domain>/`).
    - Runs automated end-to-end smoke tests (auth, secret lifecycle, routing).
-6. **Staging Deployment** ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)):
-   - **Manually executable via `workflow_dispatch` (only on `main`)**: Deploys the latest `main` branch to the permanent staging environment via Tailscale SSH on demand.
-   - Automatically initializes `.env` if missing via `scripts/init-env.sh`, protects against port collisions with preview Traefik, and verifies post-deployment health via `wait_services_ready.sh` and `test_web_routing.sh`.
+6. **Manual Tailscale Deployment** ([`deploy-manual.yml`](.github/workflows/deploy-manual.yml)):
+   - **Manually executable via `workflow_dispatch`**: Deploys a selected branch to a host over Tailscale SSH, provisions mock users, and runs post-deployment verification.
+   - Legacy `deploy-staging.yml` was retired in favor of running the base `docker-compose.yml` stack locally for the exam demo.
 
 ### Branch Protection & Merge Enforcement (`main`)
 
