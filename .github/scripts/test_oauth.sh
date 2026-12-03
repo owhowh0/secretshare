@@ -18,7 +18,9 @@ fi
 
 # Detect python executable (.venv or system)
 PYTHON_BIN="python"
-if [ -f "${ROOT_DIR}/.venv/bin/python" ]; then
+if [ -f "${ROOT_DIR}/api/.venv/bin/python" ]; then
+  PYTHON_BIN="${ROOT_DIR}/api/.venv/bin/python"
+elif [ -f "${ROOT_DIR}/.venv/bin/python" ]; then
   PYTHON_BIN="${ROOT_DIR}/.venv/bin/python"
 fi
 
