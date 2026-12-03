@@ -4,16 +4,11 @@ How changes are made, verified and merged in this repository.
 
 ---
 
-## 1. Verify on the Server, Not Locally
+## 1. Verify Changes
 
-The team verifies changes on real preview environments rather than a local Docker stack:
+Use the [quick checks](../README.md#running-automated-tests) while iterating. For a pull request, review the API, live OAuth, TLS, and web CI results. The preview workflow builds the pull request on `staging-server` and runs smoke checks against `https://pr-<N>.<tailnet>.ts.net`. Verify the live preview when the change affects the deployed stack (see §2).
 
-1. Branch from `main`, commit, push, and open a PR.
-2. CI (`test-api.yml`, `test-tls.yml`) runs the test suites.
-3. `deploy-preview.yml` builds the PR on `staging-server` and runs the smoke battery against `https://pr-<N>.<tailnet>.ts.net`.
-4. Check the live preview directly as well (see §2).
-
-Local runs are fine for quick iteration, but "it works" means green CI and a green preview.
+Follow the [release checklist](../TODO.md) for the final demo and deployment evidence.
 
 ### Reading CI
 - Use `gh pr checks <N>` and `gh run view <id> --log`.
@@ -33,14 +28,13 @@ Local runs are fine for quick iteration, but "it works" means green CI and a gre
 
 ## 3. Tests
 
-- Every behavior change needs tests in `api/tests/`. Put security properties in `api/tests/security/`; CI **fails if any security test is skipped**.
+- Cover behavior changes in the affected suite, `api/tests/` or `web/tests/`. Put API security properties in `api/tests/security/`. The API CI job **fails if any security test is skipped**.
 - Use the shared helpers in `api/tests/fakes.py` instead of hand-rolled fakes:
   - `make_secret_service(store?, settings?)`: the real `SecretService` over `InMemorySecretStore`.
   - `secret_body(ciphertext, recipient_id=..., **extra)`: a valid `POST /secrets` body.
   - `recipient_claims(username)`: an override for `get_current_user`.
-- Redis- and Postgres-backed tests need `TEST_REDIS_URL` / `TEST_DATABASE_URL` (CI provides both).
-- `tests/test_tls.py` runs only in `test-tls.yml`; `test-api.yml` ignores it.
-- **When an API contract changes, update every test, the smoke scripts in `.github/scripts/`, and the web client in the same PR.** PR #22 changed the create/reveal contract without doing this, which left 21 tests red on `main` and the smoke tests silently out of date.
+- See the [test setup](../README.md#running-automated-tests) for datastore prerequisites and the separate TLS and live OAuth commands.
+- For API contract changes, follow the [repository guide](../AGENTS.md#rules-for-changes). PR #22 changed the create and reveal contract before updating the callers and tests, which left 21 tests failing and the smoke tests out of date.
 
 ---
 

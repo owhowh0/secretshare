@@ -12,7 +12,7 @@ READY=0
 while [ $ATTEMPTS -lt $MAX_ATTEMPTS ]; do
   ATTEMPTS=$((ATTEMPTS + 1))
   WEB_CODE=$(curl -s -k -o /dev/null -w "%{http_code}" -m 5 "${BASE_URL}/" || echo "CURL_ERR_$?")
-  API_CODE=$(curl -s -k -o /dev/null -w "%{http_code}" -m 5 "${BASE_URL}/api/health" || echo "CURL_ERR_$?")
+  API_CODE=$(curl -s -k -o /dev/null -w "%{http_code}" -m 5 "${BASE_URL}/api/health/ready" || echo "CURL_ERR_$?")
   KC_TARGET="${KEYCLOAK_URL:-${BASE_URL}/keycloak}"
   KC_CODE=$(curl -s -k -o /dev/null -w "%{http_code}" -m 5 "${KC_TARGET%/}/realms/secretshare" || echo "CURL_ERR_$?")
   echo "[$(date +'%T')] [Attempt ${ATTEMPTS}/${MAX_ATTEMPTS}] Web: ${WEB_CODE} | API: ${API_CODE} | Keycloak: ${KC_CODE}"
@@ -29,7 +29,7 @@ if [ "$READY" -ne 1 ]; then
   echo "=== Diagnostic curl to Web: ==="
   curl -v -L -m 10 "${BASE_URL}/" || true
   echo "=== Diagnostic curl to API: ==="
-  curl -v -m 10 "${BASE_URL}/api/health" || true
+  curl -v -m 10 "${BASE_URL}/api/health/ready" || true
   echo "=== Diagnostic curl to Keycloak: ==="
   curl -v -m 10 "${BASE_URL}/keycloak/realms/secretshare" || true
   echo "=== Active Traefik Routers: ==="

@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.7
-
 # -----------------------------------------------------------------------------
 # Stage 1: Dependency builder
 # -----------------------------------------------------------------------------
@@ -20,10 +18,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy ONLY requirements.txt to maximize Docker layer cache hits
 COPY requirements.txt .
 
-# Install dependencies utilizing BuildKit pip cache mount
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip setuptools wheel && \
-    pip install -r requirements.txt
+# Install dependencies without BuildKit-only cache mounts so classic Docker builders work too
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir -r requirements.txt
 
 # -----------------------------------------------------------------------------
 # Stage 2: Lean runtime
@@ -61,13 +58,12 @@ USER appuser
 # Expose default HTTP port
 EXPOSE 8000
 
-# Container healthcheck
+# Check API liveness. Deployment smoke tests use /health/ready for datastores.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
 # Apply pending migrations, then launch FastAPI via uvicorn. A failed migration
-# stops the container instead of serving with a missing schema. exec makes
-# uvicorn PID 1 so it receives SIGTERM directly. Forwarded headers are handled
-# in the app (TrustedProxyMiddleware, TRUSTED_PROXIES): uvicorn's own
-# --proxy-headers only trusts 127.0.0.1, never Traefik in another container.
-CMD ["sh", "-c", "python -m app.db.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers"]
+# stops the container instead of serving with a missing schema. exec lets the
+# API server receive SIGTERM directly. app.server disables Uvicorn's proxy
+# header parsing so TrustedProxyMiddleware can use TRUSTED_PROXIES.
+CMD ["sh", "-c", "python -m app.db.migrate && exec python -m app.server"]

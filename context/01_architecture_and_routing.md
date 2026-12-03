@@ -5,7 +5,7 @@
 | Service | Tech | Role |
 | :--- | :--- | :--- |
 | `web` | Next.js 15 App Router, React 19, NextAuth v5, port 3000 | UI, OIDC login, **client-side encryption/decryption** (`web/lib/crypto.ts`, `web/lib/key-store.ts`) |
-| `api` | FastAPI (Python 3.12), uvicorn, port 8000 | Device keys, secret envelopes, audit. Runs Alembic migrations on start (`python -m app.db.migrate && exec uvicorn ...`). |
+| `api` | FastAPI (Python 3.12), Uvicorn, port 8000 | Device keys, secret envelopes, audit. Applies Alembic migrations before launching `app.server` (`python -m app.db.migrate && exec python -m app.server`). |
 | `redis` | Redis 7, **TLS only** (`--tls-port 6379 --port 0`) | Ephemeral envelopes `s:<payload_id>` with TTL, rate-limit counters `rl:<scope>:<ip>` |
 | `db` | PostgreSQL 16, **TLS** | App DB (`users`, `device_keys`, `audit_events`) and the Keycloak DB |
 | `keycloak` | Keycloak 26, served under `/keycloak` | OIDC provider, realm `secretshare`, public client `secretshare-api` |

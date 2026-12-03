@@ -1,145 +1,153 @@
-# TODO — Partial / Missing Items
+# SecretShare final exam checklist
 
-Source: `AUDIT_REPORT.md` (2026-11-14). Only ⚠️/❌ items. Sorted by marks at stake: CI/CD & tests first.
-Effort: **S** ≈ 1–2 h · **M** ≈ half a day · **L** ≈ 1+ day. (Points for balancing: S = 1, M = 2, L = 3.)
+Start with the integration branch in Step 1. Most of the code is already on GitHub. The main work left is to combine the branches, finish the login configuration, set up the merge rules, and prove that the assembled project runs from a clean checkout.
 
-**Progress:** 4 / 20 tasks done (6 / 29 points) — T8, T9, T10, T11 (Member 4 area), modified by Ecaterina on 2026-11-14, branch `chore/config-env-resilience`.
+[TEAM_SPLIT.md](TEAM_SPLIT.md) shows who owns each step and when repository or server access is needed. The original task numbers and estimates are retained from the audit handoff. S is about one to two hours and M is about half a day.
 
----
+## What is already available
 
-## P1 — CI/CD & Testing (10 marks)
+| Status as of December 1, 2026 | Tasks | Where to find the work |
+| --- | --- | --- |
+| Merged into `main` | T8, T9, T10, T11, T20 | `0cfcd4c` includes the [configuration changes](https://github.com/owhowh0/secretshare/pull/35) and [security documentation](https://github.com/owhowh0/secretshare/pull/33). Recheck them after merging. |
+| Ready to bring in | T1, T4, T7, T12, T14, T15 | `feat/ci-cd-pipeline` at `915d4f5` includes `feat/security-auth`. See [API and live OAuth](https://github.com/owhowh0/secretshare/actions/runs/45686596951), [TLS](https://github.com/owhowh0/secretshare/actions/runs/45686597008), and [security checks](https://github.com/owhowh0/secretshare/actions/runs/45686597111). T12 and T15 have follow-up changes below. |
+| Ready to bring in | T2, T3, T16, T17, T18, T19 | `feat/tests-health` at `fd9866a` passed [web](https://github.com/owhowh0/secretshare/actions/runs/46744521932), [API and live OAuth](https://github.com/owhowh0/secretshare/actions/runs/46744521528), and [TLS](https://github.com/owhowh0/secretshare/actions/runs/46744521582). Refresh the docs in Step 5. |
+| Needs a change or decision | T5, T6, T13 | Enable required GitHub checks, verify or retire the hosted staging deployment, and finish the Keycloak login settings. |
 
-### T1 · Publish test reports and coverage — S
-Results only exist in Actions logs today; no JUnit, no coverage, no artifacts.
-- **Files:** `.github/workflows/test-api.yml`, `.github/workflows/test-tls.yml`, `api/requirements-dev.txt` (add `pytest-cov`)
-- **Accept:** each pytest step writes `--junitxml` + `--cov=app --cov-report=xml --cov-report=term`; `actions/upload-artifact` uploads them with `if: always()`; a coverage % and pass/fail table appear in `$GITHUB_STEP_SUMMARY`; a failing test still fails the job.
+## Step 1 Merge CI and login changes
 
-### T2 · Add a web CI job (build + CSP tests) — M
-`web/tests/security/csp.test.mjs` passes locally (10/10) but no workflow runs it; the web build is only implicit inside compose.
-- **Files:** new `.github/workflows/test-web.yml`
-- **Accept:** on push/PR: `bun install --frozen-lockfile` → `bunx tsc --noEmit` → `bun run build` → start the production server → `CSP_TEST_URL=… node --test tests/security/`; job fails if any step fails; test output uploaded as an artifact.
+1. From a clean working tree, fetch the latest branches with `git fetch origin`. Create an integration branch from the latest `origin/main`, for example with `git switch -c feat/exam-release origin/main`.
+2. Merge `origin/feat/ci-cd-pipeline`. The merge includes the work from `feat/security-auth`.
+3. When resolving Compose changes, keep the required credentials, production API settings, production Keycloak startup, and API resource limits already on `main`. Add the issuer and dashboard changes from the CI branch. Use the T8-T11 checks below to confirm the resulting configuration.
 
-### T3 · Frontend unit tests for the crypto layer — M
-`web/lib/crypto.ts` (core E2E encryption) has zero tests.
-- **Files:** new `web/tests/unit/crypto.test.*` (node:test or `bun test`, Node's built-in `crypto.webcrypto`), `web/package.json` (`test:unit` script)
-- **Accept:** tests cover encrypt→decrypt round-trip, decrypt with the wrong private key fails, tampered ciphertext/IV fails (GCM tag), IV is 12 random bytes and differs per call; wired into T2's job.
+### T1 Save test reports in GitHub Actions (S)
 
-### T4 · Lint / static checks in CI — S
-`ruff check` reports 15 × F401 that CI never sees.
-- **Files:** `.github/workflows/test-api.yml` (lint step), `api/requirements-dev.txt` (`ruff`), the affected `api/app`/`api/tests` files (remove unused imports)
-- **Accept:** `ruff check app tests` exits 0 locally and runs as a CI step that fails the job on errors.
-- **Status:** ⏳ Open. Side note: the unused `import ssl` in `api/app/main.py` was already removed during T11 (**modified by Ecaterina**); all files touched in T8–T11 pass `ruff check`.
+Bring in the changes to `.github/workflows/test-api.yml` and `.github/workflows/test-tls.yml`, the `pytest-cov` dependency in `api/requirements-dev.txt`, and `.github/scripts/report_summary.py`. Keep the pass and fail counts and code coverage in the job summary, coverage in the pytest output, and the JUnit and coverage XML available for download. Coverage shows which application lines the tests executed.
 
-### T5 · Enforce green CI before merge — S
-PR #22 and #23 were merged with failing tests; 8 direct pushes to `main` (`a27bfae` broke CI).
-- **Files:** GitHub repo settings (branch protection / ruleset on `main`); `README.md` CI section (document it); evidence screenshot in `docs/security/evidence/`
-- **Accept:** `main` requires PRs and the checks `Run API tests`, `Run OAuth live integration tests`, `Run TLS tests`, plus the T2/T7 jobs; a direct push to `main` is rejected; screenshot committed.
+**Done when** the API, live OAuth, and TLS jobs publish their summaries and the `api-test-results`, `oauth-test-results`, and `tls-test-results` downloads. A failing test still fails the job, and the upload step uses `if: always()` so any report pytest produced is available for diagnosis.
 
-### T6 · Fix or retire the staging deploy — M
-`deploy-staging.yml` failed 2/2 runs (step "Deploy via Tailscale SSH"), never green.
-- **Files:** `.github/workflows/deploy-staging.yml`
-- **Accept:** one successful `workflow_dispatch` run on `main`, ending with a post-deploy smoke step (`curl -f …/api/health` + `test_web_routing.sh`); run URL linked in README. If staging is dropped, remove the workflow and the README section instead and say why.
+### T4 Make Python linting part of CI (S)
 
-### T7 · Secret scanning + dependency audit in CI — S
-CLAUDE.md invariant 8 promises Gitleaks; CI has none. No SCA either.
-- **Files:** new `.github/workflows/security.yml` (or a job in `test-api.yml`)
-- **Accept:** `gitleaks` scans full history on every PR and fails on findings; `pip-audit -r api/requirements.txt` and `bun audit`/`npm audit --omit=dev` run and report; first clean run linked as evidence in `docs/security/evidence/`.
+Keep the Ruff step in `.github/workflows/test-api.yml` and its dependency in `api/requirements-dev.txt`. From `api/`, run `ruff check app tests` and fix any lint issues introduced by the combined code.
 
----
+**Done when** the command passes locally and a Ruff error would fail the CI job.
 
-## P2 — Project readiness, config & environment
+### T7 Check for secrets and vulnerable dependencies (S)
 
-### T8 · Make the README production path work out of the box — S · ✅ DONE
-Verified bug: `cp .env.example .env` → API healthy but every secret call returns 503 (`.env.example:24` uses `redis://` against TLS-only Redis). README prod path also omits `docker network create traefik-net`.
-- **Files:** `.env.example`, `README.md` (§ Production / Staging)
-- **Accept:** `REDIS_URL` in `.env.example` is `rediss://redis:6379/0` or removed; README prod steps include the network command; following the README verbatim on a clean clone gives a working create → reveal round-trip (record the commands + output).
-- **Status:** ✅ Done — **modified by Ecaterina**.
-  - Modified: `.env.example` (`REDIS_URL` commented out, defaults to `rediss://`; comment on TLS-only Redis), `README.md` (Production / Staging vs. Development section with `init-env.sh` + `traefik-net` steps; `REDIS_URL` row).
-  - Verified: `.env` generated from `.env.example` → `docker compose up --build --wait` healthy in 44 s, API got `REDIS_URL=rediss://redis:6379/0`, `test_secret_lifecycle.sh` (create → exists → reveal → burn) exit 0.
+Bring in `.github/workflows/security.yml`, `.gitleaks.toml`, and the dependency updates from the CI branch. Keep the full-history Gitleaks check on pull requests and the Python and Bun dependency audits.
 
-### T9 · Remove insecure fallback secrets from compose — S · ✅ DONE
-`AUTH_SECRET:-default_dev_auth_secret…` (`docker-compose.yml:42`, `docker-compose.preview.yml:41`), `POSTGRES_PASSWORD:-secretshare`, `KEYCLOAK_ADMIN_PASSWORD:-admin` (preview).
-- **Files:** `docker-compose.yml`, `docker-compose.preview.yml`, `.env.example` (add `AUTH_SECRET=` placeholder + generation hint), `README.md` (credential section)
-- **Accept:** secrets use `${VAR:?VAR must be set}`; `docker compose config` fails with a clear message when one is missing; preview workflow still green (it already generates them); README no longer claims `admin`/`secretshare` defaults.
-- **Status:** ✅ Done — **modified by Ecaterina**.
-  - Modified: `docker-compose.yml`, `docker-compose.preview.yml` (`${VAR:?…}` for `AUTH_SECRET`, `POSTGRES_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`; all `:-secretshare` / `:-admin` fallbacks removed), `.env.example` (`AUTH_SECRET` placeholder, header pointing to the script), `README.md` (Quick Start step, credentials and env table say **required**), `.github/workflows/test-api.yml` (OAuth job now writes a random `AUTH_SECRET`).
-  - Added: `scripts/init-env.sh` — creates `.env` from `.env.example` with distinct random values, mode 600, never prints them, refuses to overwrite.
-  - Verified: empty env → `docker compose config` exit 1 with `… must be set in .env (run scripts/init-env.sh)` for both compose files; generated env → config OK.
-  - Still open: PR preview pipeline not re-run (needs the Tailscale server). Staging server's `.env` must contain `AUTH_SECRET` before the next staging deploy.
+**Done when** all three jobs pass on the combined pull request, a Gitleaks finding would fail its job, and the security evidence links to the passing run.
 
-### T10 · Real dev/prod separation — M · ✅ DONE
-`ENVIRONMENT` is never set in compose, so the production fail-fast guard (`config.py:112`) never runs; Keycloak runs `start-dev` on staging; realm `sslRequired: none`.
-- **Files:** `docker-compose.yml` (prod-like: `ENVIRONMENT=production`, Keycloak `start` + proxy/hostname settings), new `docker-compose.dev.yml` or `compose.override.yml` (dev conveniences), `.env.example`, `README.md`
-- **Accept:** staging/prod stack runs with `ENVIRONMENT=production` and Keycloak in production mode; dev stack is one documented command; a test or CI step proves the API refuses to start in production with a missing setting.
-- **Status:** ✅ Done — **modified by Ecaterina**.
-  - Modified: `docker-compose.yml` (api `ENVIRONMENT=production`; Keycloak `start --import-realm` + `KC_PROXY_HEADERS=xforwarded`), `.env.example` (explains `ENVIRONMENT` is set per compose file), `README.md` (prod vs. dev commands, `ENVIRONMENT` row).
-  - Added: `docker-compose.dev.yml` (override: `ENVIRONMENT=development`, Keycloak `start-dev`). Dev command: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`.
-  - Verified: prod stack — all 4 CI smoke scripts, 5 live OAuth tests, 10 web CSP tests pass; browser login (auth code + PKCE via NextAuth) simulated with curl → session `testuser`; blank `KEYCLOAK_REALM` → API exits 1 with `missing required settings for production: keycloak_realm`; with the dev override it starts. Unit test: `api/tests/test_config.py::test_production_requires_datastores_and_oidc`.
-  - Left for Member 3 (T13): realm `sslRequired: none`. `docker-compose.preview.yml` still uses `start-dev` (untested pipeline, left unchanged).
+### T12 Tell the API which Keycloak issuer to trust (S)
 
-### T11 · Explicit timeouts and resource limits — M · ✅ DONE
-No explicit timeouts on Redis, Postgres, JWKS fetch or browser `fetch`; no limits on `api`.
-- **Files:** `api/app/main.py` (Redis `socket_timeout`, `socket_connect_timeout`), `api/app/db/session.py` (`pool_timeout`, asyncpg `command_timeout`), `api/app/core/auth.py` (`PyJWKClient(timeout=…)`), `api/app/core/config.py` (settings for them), `web/app/page.tsx` (`AbortSignal.timeout`), `docker-compose.yml` (`deploy.resources.limits` for `api`)
-- **Accept:** values configurable via settings; unit test shows a hung Redis call ends in 503 within the configured time; web shows a timeout error instead of hanging.
-- **Status:** ✅ Done — **modified by Ecaterina**.
-  - Modified: `api/app/core/config.py` (6 settings: `REDIS_CONNECT_TIMEOUT_SECONDS`=3, `REDIS_SOCKET_TIMEOUT_SECONDS`=5, `DB_CONNECT_TIMEOUT_SECONDS`=5, `DB_COMMAND_TIMEOUT_SECONDS`=10, `DB_POOL_TIMEOUT_SECONDS`=10, `JWKS_TIMEOUT_SECONDS`=5), `api/app/storage/redis_store.py` (new `create_redis_client()`), `api/app/main.py` (uses it + passes DB timeouts), `api/app/db/session.py` (asyncpg `timeout`/`command_timeout`, `pool_timeout`), `api/app/core/auth.py` (`PyJWKClient(timeout=…)`), `web/app/page.tsx` (`apiFetch()` with 60 s `AbortSignal.timeout` on all 5 API calls, friendly timeout message), `docker-compose.yml` (api limit 1 CPU / 512 MB), `api/tests/test_config.py` (new env names in the clean-env list), `.env.example` + `README.md` (documented).
-  - Added: `api/tests/test_timeouts.py` (11 tests, incl. hung Redis → `503` + `Retry-After` in < 3 s).
-  - Verified: full API suite 187 passed / 5 skipped, security 61/61, TLS 18/18; negative control — same hung socket without timeout still blocked after 5 s; api container limits confirmed with `docker inspect`; web image builds (`next build` type-check).
-  - Why 60 s in the browser: the slowest reveal path (rate limit + JWKS + burn + audit write) can reach ≈ 40 s with the API defaults; aborting a reveal the server already completed would burn the secret.
+The issuer is the public Keycloak realm URL written into a login token. The API may use a different, internal URL to contact Keycloak. Keep the issuer check in `api/app/core/auth.py` and set `KEYCLOAK_ISSUER` on the **API service** in every Compose environment. In `docker-compose.preview.yml`, derive it from the preview hostname. The web service already has its own issuer setting.
 
----
+**Done when** real login tokens work locally and in the preview, a token from an unexpected issuer gets a generic `401` response in the auth tests, and the production API refuses to start with its issuer setting missing.
 
-## P3 — Security & quality
+### T14 Keep the Traefik dashboard private (S)
 
-### T12 · Verify the token issuer — S
-`jwt.decode` checks signature + audience but not `iss` (`api/app/core/auth.py:53-57`).
-- **Files:** `api/app/core/auth.py`, `api/app/core/config.py` (`keycloak_issuer`, because the public issuer URL differs from the internal `KEYCLOAK_URL`), compose files, `api/tests/security/test_auth_error_disclosure.py`
-- **Accept:** a token with a foreign `iss` gets 401 with the generic message; new test passes; live OAuth integration test still green.
+Bring in the dashboard changes to `docker-compose.yml` and `.github/workflows/deploy-preview.yml`. Keep the dashboard disabled or reachable only from the machine running the stack. Update the README to match the selected setting.
 
-### T13 · Harden the Keycloak realm — M
-`redirectUris: ["*", …]`, `directAccessGrantsEnabled: true`, no brute-force protection, `sslRequired: none` (`keycloak/realm-export.json`).
-- **Files:** `keycloak/realm-export.json`, `.github/workflows/deploy-preview.yml:155,166-169` (its `sed`/SQL depend on the wildcard), test scripts that use the password grant
-- **Accept:** explicit redirect URIs per environment; brute-force detection on; `sslRequired: external` where TLS exists; password grant either disabled or limited to a separate test client; preview + OAuth CI jobs still green.
+**Done when** a check from a second machine on the team's test network confirms the dashboard is unreachable while the application still opens normally.
 
-### T14 · Close the Traefik dashboard — S
-`--api.insecure=true` + published `:8080` (`docker-compose.yml:5,12`, `deploy-preview.yml:85,89`); verified reachable.
-- **Files:** `docker-compose.yml`, `.github/workflows/deploy-preview.yml`, `README.md:41`
-- **Accept:** dashboard disabled or bound to `127.0.0.1` only; `curl <host>:8080/api/rawdata` from another host fails; README matches reality.
+### T15 Require login for public-key lookup (M)
 
-### T15 · Authorization gaps + roles decision — M
-`GET /keys/{user_id}` is unauthenticated → user enumeration (`api/app/api/routes/keys.py:50-54`). No roles anywhere.
-- **Files:** `api/app/api/routes/keys.py`, `web/app/page.tsx` (send the token), `api/tests/test_keys.py`; decision written in `api/docs/security/security-controls.md`
-- **Accept:** endpoint requires a valid token (401 otherwise) with a test; either a Keycloak realm role is enforced for an admin-only route **or** a documented rationale for resource-based authorization (recipient-bound burn) instead of RBAC.
+Keep token verification for `GET /keys/{user_id}` in `api/app/api/routes/keys.py`. The shared bearer-token check in `api/app/core/auth.py` currently returns `403` when the token is missing. Change the lookup to return `401` for missing or invalid credentials and update `api/tests/test_keys.py` accordingly. Check that the lookup in `web/app/page.tsx` sends the signed-in user's bearer token.
 
----
+**Done when** the lookup tests cover valid, missing, and invalid credentials and a signed-in user can send a secret through the browser. Verify that only the intended recipient can reveal it. Keep the explanation of this recipient-based access rule in `api/docs/security/security-controls.md`.
 
-## P4 — Logging, health, documentation & exam prep
+## Step 2 Merge tests, health checks, and logs
 
-### T16 · Proper application logging — M
-No logging config in the API process (`basicConfig` only in `api/app/db/migrate.py:53`); app lines lack level/time; INFO dropped; `/secrets/exists` over-redacted.
-- **Files:** new `api/app/core/logging_config.py`, `api/app/main.py`, `api/app/core/config.py` (`log_level`), `api/app/core/logging_filters.py` (exclude `exists`), request-ID middleware, `api/tests/security/test_access_log.py`
-- **Accept:** every log line has timestamp, level, logger, request id; `LOG_LEVEL` env works; redaction filter still applied (existing 9 tests green + a test that `/secrets/exists` is not redacted).
+Merge `origin/feat/tests-health`. Keep the repository guide and local quick checks from this branch. Resolve conflicts using the checks below, then open a pull request targeting `main` so GitHub runs the combined checks. Bring in the README and API contract from this branch for Step 5.
 
-### T17 · Readiness endpoint — S
-`/health` returns 200 while Redis is down (verified).
-- **Files:** `api/app/main.py` (`/health/ready` pinging Redis + `SELECT 1`), `api/tests/test_api.py`, compose healthcheck / `api/Dockerfile` (decide which probe uses which), `README.md`
-- **Accept:** `/health` = liveness (always 200); `/health/ready` returns 503 with per-dependency status when Redis or Postgres is down, 200 otherwise; tests for both cases.
+Review `security/zap-scan` at `2435d4c` if you plan to use its changes. It overlaps with key lookup, device registration, API startup, and documentation routes. If the release disables Swagger and OpenAPI in production, keep the docs check in development and check readiness and application routing in production.
 
-### T18 · README: design decisions, trade-offs, known limitations, security improvements — M
-Rationale is scattered across code comments, `context/`, `api/docs/`; README has none of it.
-- **Files:** `README.md` (new sections), optionally `docs/adr/000x-*.md`
-- **Accept:** README has: *Design decisions & trade-offs* (modular monolith, Keycloak vs custom auth, Redis + Lua atomic burn, ID in body not path, fail-open rate limiter, audit "availability over completeness", Traefik path routing); *Known limitations* (extractable private key, no `iss` check if not fixed, metadata visible to server, served-JS trust problem, staging status); *Security improvements* linking AUD-6 and CSP evidence; *Test reports* (where to find T1 artifacts); test instructions mention `TEST_DATABASE_URL`/`TEST_REDIS_URL` and the web tests.
+### T2 Build and test the web app in CI (M)
 
-### T19 · Fill the empty API contract — S
-`api/docs/architecture/api-contract.md` is 0 lines.
-- **Files:** `api/docs/architecture/api-contract.md`
-- **Accept:** every route (method, path, auth, request/response, error codes, rate limit) listed and matching `/api/openapi.json`; or the file is deleted and README points to Swagger.
+Keep `.github/workflows/test-web.yml` and its Bun version pin. The job installs from the lockfile, generates Next.js route types, checks TypeScript, runs the crypto unit tests, and builds and starts the production web app. Its final tests check the browser's Content Security Policy (CSP), which controls which scripts can run.
 
-### T20 · Merge the pending docs branch — S
-`docs/security-documentation` is 4 commits ahead of `origin/main` and not on `main`.
-- **Files:** none new (PR from the local branch)
-- **Accept:** commits `40b7835`, `5cdb489`, `ac81f0d`, `907eea5` merged to `main` via PR with green checks.
+**Done when** the web job runs on pushes and pull requests, any failed step fails the job, and `web-test-results` contains the test reports and any server logs.
 
----
+### T3 Keep the browser encryption tests (M)
 
-**Total: 11 × S + 9 × M = 11 + 18 = 29 points** (≈ 6 per team member).
+Keep `web/tests/unit/crypto.test.mjs` in the web job. Run `bun run test:unit` from `web/` to check that a secret can be encrypted and decrypted, that the wrong key or changed data is rejected, and that encrypting twice produces different 12-byte IVs. An IV is a value used by the encryption algorithm so each encryption starts differently.
+
+**Done when** all five tests pass locally and in T2.
+
+### T16 Trace requests and redact sensitive data in API logs (M)
+
+Keep `api/app/server.py` and the logging configuration and filters in `api/app/core/`. Each request should return an `X-Request-ID` the team can look up in the API logs. Keep timestamps, log levels, logger names, and the `LOG_LEVEL` setting. Redact secret IDs in legacy paths, query values, and raw exception details. Keep the route name `/secrets/exists` visible.
+
+**Done when** the logging and redaction tests pass and the same request ID appears in a sample response and its log entry. Keep the `fd9866a` fix in `api/tests/security/test_secrets_invariants.py`. It compares the two reveal errors on status, body, and stable headers and also checks that each response has its own valid request ID.
+
+### T17 Verify the API can serve real requests (S)
+
+Keep the Docker probe in `api/Dockerfile` pointed at `/health` to check whether the API process is alive. Keep the deployment check pointed at `/api/health/ready` through Traefik to check whether the API can reach Redis and PostgreSQL.
+
+**Done when** a healthy stack returns `200` from both checks. In `api/tests/test_api.py`, verify that a Redis or PostgreSQL failure leaves liveness at `200` and makes readiness return `503` with the failed dependency identified.
+
+## Step 3 Finish the Keycloak login settings
+
+### T13 Configure safe login redirects and demo accounts (M)
+
+Keycloak's realm is the project's login configuration. Update `keycloak/realm-export.json`, `.github/workflows/deploy-preview.yml`, and the login tests together.
+
+1. Update `redirectUris` to list the exact browser callback for local development and each hosted environment. Check the callback path in `web/auth.ts`. In the preview workflow, replace the current wildcard substitution with the exact callback derived from the preview hostname.
+2. Set `bruteForceProtected` to `true` to limit repeated failed sign-in attempts. In hosted HTTPS environments, set `sslRequired` to `external`.
+3. Set `directAccessGrantsEnabled` to `false` on the browser client. This turns off direct password-to-token requests and keeps browser sign-in through Keycloak. If live OAuth or the preview scripts use the password option, give it to a separate client used for testing.
+4. Remove the hard-coded demo password from the realm export. Create the demo user with a generated password during setup. Update the sign-in instructions, `api/tests/test_oauth_integration.py`, and the preview login checks to use their setup credentials. The hosted environment operator should rotate or disable any old seeded account still in use.
+
+**Done when** a new stack supports browser sign-in with the generated demo account, the live OAuth job passes, and a pull request preview can sign in and run its deployment checks.
+
+## Step 4 Protect the main branch and decide where to deploy
+
+### T5 Require passing checks before a merge (S)
+
+Once GitHub lists the combined jobs on the pull request, a repository admin should require pull requests for `main` and select these required checks in the repository settings.
+
+- `Run API tests`, `Run OAuth live integration tests`, `Run TLS tests`, and `Run web tests`
+- `Secret scanning (Gitleaks)`, `Python dependency audit (pip-audit)`, and `Frontend dependency audit (bun audit)`
+
+**Done when** the active rule blocks direct pushes and blocks a merge with a failed required check. Save evidence under `docs/security/evidence/` and link it from the README.
+
+### T6 Verify hosted staging or choose a local exam deployment (M)
+
+The exam allows the app to run locally in Docker Compose. Decide which environment the team will present. The last hosted staging run failed, and `feat/ci-cd-pipeline` has a workflow fix. [Staging run](https://github.com/owhowh0/secretshare/actions/runs/35628450170).
+
+- **Hosted staging.** Keep the fix in `.github/workflows/deploy-staging.yml`. The staging operator verifies that the required environment values, including `AUTH_SECRET`, are configured and runs the workflow from `main`. Confirm `/api/health`, `/api/health/ready`, and `.github/scripts/test_web_routing.sh` pass after deployment. Link the successful run in the README.
+- **Local Docker Compose.** Remove the permanent staging workflow and its README instructions. Record the decision in the release pull request and use the clean-start demo in Step 5 as deployment evidence.
+
+## Step 5 Finish the docs and rehearse the exam
+
+### T18 Check that the README can be followed from scratch (M)
+
+Keep the setup, development and production instructions, architecture overview, and test commands already in `README.md`. Update the demo login instructions, the deployment choice, and how to find the CI reports. Keep `TEST_DATABASE_URL`, `TEST_REDIS_URL`, and the web test instructions.
+
+Explain how the web app, API, Traefik, Keycloak, PostgreSQL, and Redis work together. Describe how Redis makes reveal a one-time action, why secret IDs are in request bodies, and the rate-limit and audit trade-offs. Keep the browser-key and metadata limitations and link the evidence for both security improvements. [AUD-6 access-log fix](api/docs/security/evidence/aud-6-access-log.md) and [CSP browser check](docs/security/evidence/csp-console-evidence.txt).
+
+**Done when** a teammate can use the README alone to start a fresh Compose stack and complete the demo below.
+
+### T19 Match the API contract to the running app (S)
+
+Update `api/docs/architecture/api-contract.md` after the changes to login and key lookup. List each route's method, path, required credentials, request and response, status codes, and rate limits. Include the final key lookup status, request ID header, health endpoints, and where Swagger is available. Compare the contract with the OpenAPI schema in development if production disables it. If the team uses Swagger as the sole contract, link the development URL from the README and remove the redundant document.
+
+**Done when** the written contract or linked Swagger matches the final implementation.
+
+## Checks to repeat for changes already on main
+
+| Task | What to verify on the combined branch |
+| --- | --- |
+| T8 Start from the README (S) | Generate the environment file and create `traefik-net` as documented. Start Compose and confirm a secret can be sent and revealed with the TLS Redis URL (`rediss://`). |
+| T9 Supply secrets through the environment (S) | `scripts/init-env.sh` generates local values. Base and preview Compose require `AUTH_SECRET`, `POSTGRES_PASSWORD`, and `KEYCLOAK_ADMIN_PASSWORD`. Check that `docker compose config` fails with a clear error in a test environment with a required value missing. |
+| T10 Keep development and production settings (M) | Base Compose uses `ENVIRONMENT=production` for the API and Keycloak's production start command. `docker-compose.dev.yml` supplies the development settings. Run the test proving that production startup rejects missing required configuration. |
+| T11 Make slow services fail within a time limit (M) | Keep the configured Redis, PostgreSQL, Keycloak signing-key, and browser timeouts. Use the README test setup, run `python -m pytest tests/test_timeouts.py -q` from `api/`, and confirm the API resource limits in `docker compose config`. |
+| T20 Keep the security documentation (S) | Keep the documentation and links from [PR #33](https://github.com/owhowh0/secretshare/pull/33). Open the linked evidence and make sure it still describes the release. |
+
+## Final demo and evidence
+
+- [ ] Start the chosen exam deployment from a clean checkout on the commit the team will present. For the local path, use fresh demo volumes and follow the README start commands.
+- [ ] Sign in, send a secret, check that it exists, reveal it as the intended recipient, and show that the same link fails on a second reveal.
+- [ ] Show both health endpoints, a response request ID that matches a log entry, and one security improvement with its test or before-and-after evidence.
+- [ ] In the release pull request or notes, record the tested commit, the deployment choice, and the passing API, live OAuth, TLS, web, and security run links for that commit. Keep the [historical failed API run](https://github.com/owhowh0/secretshare/actions/runs/35603690360) as a demo of CI stopping on a failing test.
+- [ ] When each remaining task passes its check, record its pull request, run, or demo evidence.
+
+See the [original audit](AUDIT_REPORT.md) for the findings behind the checklist.
