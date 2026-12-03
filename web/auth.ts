@@ -3,10 +3,18 @@ import Keycloak from "next-auth/providers/keycloak"
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
 const authBasePath = BASE_PATH ? `${BASE_PATH}/api/auth` : "/api/auth"
-const keycloakIssuer =
+const rawIssuer =
   process.env.AUTH_KEYCLOAK_ISSUER ??
   process.env.KEYCLOAK_ISSUER ??
   `http://localhost${BASE_PATH}/keycloak/realms/secretshare`
+const parsedIssuer = new URL(rawIssuer)
+if (
+  (parsedIssuer.protocol === "http:" && parsedIssuer.port === "80") ||
+  (parsedIssuer.protocol === "https:" && parsedIssuer.port === "443")
+) {
+  parsedIssuer.port = ""
+}
+const keycloakIssuer = parsedIssuer.toString().replace(/\/+$/, "")
 const internalKeycloakUrl = (process.env.INTERNAL_KEYCLOAK_URL ?? "").replace(/\/+$/, "")
 const keycloakPath = process.env.KEYCLOAK_PATH ?? "/keycloak"
 const externalBase = keycloakIssuer.includes(keycloakPath)
