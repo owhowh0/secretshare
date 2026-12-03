@@ -1,19 +1,4 @@
 services:
-  traefik:
-    image: traefik:latest
-    command:
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--providers.docker.network=traefik-net"
-      - "--entrypoints.web.address=:80"
-    ports:
-      - "${TRAEFIK_WEB_PORT:-80}:80"
-      - "127.0.0.1:${TRAEFIK_DASHBOARD_PORT:-8080}:8080"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      - traefik-net
-
   # Generates CA + postgres + redis TLS certificates into the tls-certs volume.
   # Runs once per volume lifetime; subsequent starts are no-ops.
   tls-init:
@@ -35,9 +20,13 @@ services:
       args:
         NEXT_PUBLIC_BASE_PATH: ""
         NEXT_PUBLIC_API_BASE: "/api"
+    ports:
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${TRAEFIK_WEB_PORT:-80}:3000"
     environment:
       - NEXT_PUBLIC_BASE_PATH=
       - NEXT_PUBLIC_API_BASE=/api
+      - INTERNAL_API_URL=http://api:8000
+      - INTERNAL_KEYCLOAK_URL=http://keycloak:8080
       - AUTH_SECRET=${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       - AUTH_TRUST_HOST=true
       - AUTH_URL=http://localhost:${TRAEFIK_WEB_PORT:-80}/api/auth
@@ -46,28 +35,13 @@ services:
       - AUTH_KEYCLOAK_ISSUER=http://localhost:${TRAEFIK_WEB_PORT:-80}/keycloak/realms/secretshare
       - KEYCLOAK_ISSUER=http://localhost:${TRAEFIK_WEB_PORT:-80}/keycloak/realms/secretshare
       - KEYCLOAK_CLIENT_ID=secretshare-api
-    extra_hosts:
-      - "localhost:host-gateway"
     deploy:
       resources:
         limits:
           cpus: "0.50"
           memory: 256M
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.web.rule=PathPrefix(`/`)"
-      - "traefik.http.routers.web.entrypoints=web"
-      - "traefik.http.routers.web.priority=10"
-
-      # NextAuth router: route /api/auth to web instead of api (priority 150 > api 100)
-      - "traefik.http.routers.web-auth.rule=PathPrefix(`/api/auth`)"
-      - "traefik.http.routers.web-auth.entrypoints=web"
-      - "traefik.http.routers.web-auth.priority=150"
-      - "traefik.http.routers.web-auth.service=web"
-
-      - "traefik.http.services.web.loadbalancer.server.port=3000"
     networks:
-      - traefik-net
+      - default
 
   api:
     build:
@@ -107,17 +81,8 @@ services:
         condition: service_completed_successfully
     volumes:
       - tls-certs:/certs:ro
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.api.rule=PathPrefix(`/api`)"
-      - "traefik.http.routers.api.entrypoints=web"
-      - "traefik.http.routers.api.priority=100"
-      - "traefik.http.routers.api.middlewares=api-strip"
-      - "traefik.http.middlewares.api-strip.stripprefix.prefixes=/api"
-      - "traefik.http.services.api.loadbalancer.server.port=8000"
     networks:
       - default
-      - traefik-net
 
   db:
     image: postgres:16-alpine
@@ -228,6 +193,8 @@ services:
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: "xforwarded"
       KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HOSTNAME: "http://localhost:${TRAEFIK_WEB_PORT:-80}${KEYCLOAK_PATH:-/keycloak}"
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_RELATIVE_PATH: ${KEYCLOAK_PATH:-/keycloak}
       KC_DB: postgres
@@ -248,22 +215,10 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.keycloak.rule=PathPrefix(`${KEYCLOAK_PATH:-/keycloak}`)"
-      - "traefik.http.routers.keycloak.entrypoints=web"
-      - "traefik.http.routers.keycloak.priority=200"
-      - "traefik.http.services.keycloak.loadbalancer.server.port=8080"
     networks:
       - default
-      - traefik-net
 
 volumes:
   pgdata:
   keycloak-data:
   tls-certs:
-
-networks:
-  traefik-net:
-    name: traefik-net
-    external: true
