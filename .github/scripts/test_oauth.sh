@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 cd "${ROOT_DIR}"
 
@@ -62,6 +62,6 @@ if ! curl -s -f -o /dev/null "${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}"; then
 fi
 
 echo "Keycloak is online! Provisioning automated test user and running live integration tests..."
-KEYCLOAK_URL="${KEYCLOAK_URL}" bash "${SCRIPT_DIR}/provision-keycloak-user.sh" --no-otp "${TEST_USER_USERNAME}" "${TEST_USER_PASSWORD}" "${TEST_USER_EMAIL}"
+KEYCLOAK_URL="${KEYCLOAK_URL}" bash "${ROOT_DIR}/scripts/provision-keycloak-user.sh" --no-otp "${TEST_USER_USERNAME}" "${TEST_USER_PASSWORD}" "${TEST_USER_EMAIL}"
 "${PYTHON_BIN}" -m pytest -v -m integration api/tests/test_oauth_integration.py
 echo "=== All OAuth live integration tests passed! ==="
