@@ -8,11 +8,13 @@ to log a `/secrets/<id>` path.
 """
 
 import logging
+from uuid import UUID
 
 import pytest
 from app.core.auth import get_current_user
 from app.api.routes.secrets import get_audit_service, get_secret_service
 from app.core.ids import new_payload_id
+from app.core.logging_config import RequestLogFormatter, build_logging_config
 from app.core.logging_filters import RedactSecretPaths, install_secret_path_redaction
 from app.main import app
 from tests.fakes import make_secret_service, recipient_claims, secret_body
@@ -177,3 +179,56 @@ class TestAccessLogRedaction:
         filters = logging.getLogger("uvicorn.access").filters
 
         assert sum(isinstance(f, RedactSecretPaths) for f in filters) == 1
+
+    def test_exists_route_stays_readable_and_query_values_are_omitted(self, caplog) -> None:
+        payload_id = new_payload_id()
+        access = logging.getLogger("uvicorn.access")
+
+        with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+            access.info(
+                '%s - "%s %s HTTP/%s" %d',
+                "127.0.0.1",
+                "POST",
+                f"/secrets/exists?payload_id={payload_id}",
+                "1.1",
+                200,
+            )
+
+        assert "/secrets/exists HTTP/1.1" in caplog.text
+        assert payload_id not in caplog.text
+
+
+class TestRequestLogging:
+    def test_each_response_has_a_server_generated_request_id(self, client) -> None:
+        first = client.get("/health", headers={"X-Request-ID": "client-supplied"})
+        second = client.get("/unknown")
+
+        assert second.status_code == 404
+        assert UUID(first.headers["X-Request-ID"]).version == 4
+        assert UUID(second.headers["X-Request-ID"]).version == 4
+        assert first.headers["X-Request-ID"] != second.headers["X-Request-ID"]
+
+    def test_server_configuration_uses_requested_log_level(self) -> None:
+        config = build_logging_config("WARNING")
+        assert config["loggers"]["secretshare"]["level"] == "WARNING"
+        assert config["loggers"]["uvicorn.access"]["level"] == "WARNING"
+
+    def test_formatter_keeps_request_metadata_and_omits_exception_details(self) -> None:
+        record = logging.LogRecord(
+            "uvicorn.error",
+            logging.ERROR,
+            __file__,
+            1,
+            "Exception in ASGI application\n",
+            (),
+            (RuntimeError, RuntimeError("example database password"), None),
+        )
+        record.request_id = "trace-test"
+
+        rendered = RequestLogFormatter().format(record)
+
+        assert rendered[:4].isdigit()
+        assert "Z ERROR uvicorn.error request_id=trace-test " in rendered
+        assert "exception=RuntimeError" in rendered
+        assert "example database password" not in rendered
+        assert "\n" not in rendered

@@ -20,7 +20,6 @@ import pytest_asyncio
 from app.api.routes.secrets import (
     create_rate_limit,
     get_audit_service,
-    get_secret_service,
     retrieve_rate_limit,
 )
 from app.core.auth import get_current_user
@@ -284,12 +283,17 @@ class TestNoEnumerationOracle:
         assert burned.status_code == never_existed.status_code == 404
         assert burned.content == never_existed.content
 
-        # Date varies between the two requests and says nothing about the id.
+        burned_request_id = burned.headers["X-Request-ID"]
+        missing_request_id = never_existed.headers["X-Request-ID"]
+        assert UUID(burned_request_id).version == UUID(missing_request_id).version == 4
+        assert burned_request_id != missing_request_id
+
+        # Date and request IDs vary independently of the secret's state.
         def comparable(response):
             return {
                 key.lower(): value
                 for key, value in response.headers.items()
-                if key.lower() != "date"
+                if key.lower() not in {"date", "x-request-id"}
             }
 
         assert comparable(burned) == comparable(never_existed)

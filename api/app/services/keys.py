@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import sqlalchemy as sa
 from app.db.models import DeviceKey, User
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger("secretshare.keys")
@@ -33,8 +34,15 @@ class KeyService:
                 workspace_id=workspace_id,
             )
             self._db.add(user)
-            await self._db.flush()
-            logger.info("Created new user %s on platform %s", user.id, platform)
+            try:
+                await self._db.flush()
+            except IntegrityError:
+                # Two concurrent first-time requests for the same user raced on
+                # uq_users_platform_user; roll back and reuse the winner's row.
+                await self._db.rollback()
+                user = (await self._db.execute(query)).scalar_one()
+            else:
+                logger.info("Created new user %s on platform %s", user.id, platform)
 
         return user
 

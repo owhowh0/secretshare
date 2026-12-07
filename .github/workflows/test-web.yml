@@ -1,0 +1,77 @@
+name: Test Web
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Run web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: web
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type-check
+        run: |
+          bunx next typegen
+          bunx tsc --noEmit
+
+      - name: Run crypto unit tests
+        run: |
+          mkdir -p test-results
+          node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=test-results/crypto.junit.xml \
+            tests/unit/crypto.test.mjs
+
+      - name: Build production web app
+        run: bun run build
+
+      - name: Run CSP tests against the production server
+        env:
+          CSP_TEST_URL: http://127.0.0.1:3000
+        run: |
+          cp -R .next/static .next/standalone/.next/static
+          AUTH_SECRET="$(openssl rand -hex 32)" NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000 \
+            node .next/standalone/server.js > test-results/next-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          curl --fail --silent --show-error --max-time 5 --retry 20 \
+            --retry-connrefused --retry-delay 1 --retry-max-time 30 "$CSP_TEST_URL/" > /dev/null
+          node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=test-results/csp.junit.xml \
+            tests/security/csp.test.mjs
+
+      - name: Upload web test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: web/test-results/
+          if-no-files-found: ignore

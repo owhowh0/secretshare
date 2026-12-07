@@ -139,7 +139,7 @@ Nothing ran `alembic upgrade head` in preview or staging, and the API image didn
 
 ### Solution:
 - `api/app/db/migrate.py` (`python -m app.db.migrate`) upgrades to head. It's a no-op when already current and is skipped when `DATABASE_URL` is unset.
-- The container `CMD` runs it before uvicorn (`... && exec uvicorn ...`). A failed migration stops the container.
+- The container `CMD` applies migrations before launching Uvicorn through `app.server`. A failed migration stops the container.
 - The `Dockerfile` copies `alembic.ini`.
 - Tested in `api/tests/test_migrate.py`, including a real upgrade against `TEST_DATABASE_URL` in a subprocess. Running Alembic in-process would let `env.py`'s `fileConfig` reset pytest's loggers.
 

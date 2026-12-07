@@ -23,6 +23,9 @@ if [ -z "${ACCESS_TOKEN}" ]; then
   TEST_USER="${TEST_USER_USERNAME:-testuser}"
   TEST_PASS="${TEST_USER_PASSWORD:?TEST_USER_PASSWORD must be set}"
   KC_BASE="${KEYCLOAK_URL:-${BASE_URL}/keycloak}"
+  if [[ "${KC_BASE}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then
+    KC_BASE="${BASE_URL}/keycloak"
+  fi
   KC_BASE="${KC_BASE%/}"
   echo "Acquiring access token for authenticated secret test..."
   KC_TOKEN_RESPONSE=$(curl -s -k -f -m 10 -X POST "${KC_BASE}/realms/${REALM}/protocol/openid-connect/token" \

@@ -4,6 +4,9 @@ set -euo pipefail
 BASE_URL="${1:-http://127.0.0.1}"
 BASE_URL="${BASE_URL%/}"
 KC_BASE="${KEYCLOAK_URL:-${BASE_URL}/keycloak}"
+if [[ "${KC_BASE}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then
+  KC_BASE="${BASE_URL}/keycloak"
+fi
 KC_BASE="${KC_BASE%/}"
 REALM="${KEYCLOAK_REALM:-secretshare}"
 CLIENT_ID="${KEYCLOAK_TOKEN_CLIENT_ID:-secretshare-test}"

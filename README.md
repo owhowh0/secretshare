@@ -7,10 +7,13 @@ SecretShare is a secure, ephemeral secret-sharing platform featuring **client-si
 ## Table of Contents
 - [Key Features](#key-features)
 - [Architecture & Ingress Routing](#architecture--ingress-routing)
-- [Quick Start (One-Command Deployment)](#quick-start-one-command-deployment)
+- [Quick Start](#quick-start)
 - [Testing Credentials](#testing-credentials)
 - [Environment Variables](#environment-variables)
 - [End-to-End Hybrid Encryption](#end-to-end-hybrid-encryption)
+- [Design Decisions and Trade-offs](#design-decisions-and-trade-offs)
+- [Known Limitations](#known-limitations)
+- [Security Improvements](#security-improvements)
 - [Running Automated Tests](#running-automated-tests)
 - [CI/CD & Deployment Workflows](#cicd--deployment-workflows)
 
@@ -36,7 +39,8 @@ All incoming traffic enters via **Traefik**, which routes requests cleanly by pa
 | :--- | :--- | :--- | :--- |
 | **Web Frontend** | `http://localhost/` | `https://pr-<N>.<domain>/` | Next.js (React) application with NextAuth |
 | **API & Swagger Docs** | `http://localhost/api/docs` | `https://pr-<N>.<domain>/api/docs` | FastAPI backend with OpenAPI 3.0 documentation |
-| **API Healthcheck** | `http://localhost/api/health` | `https://pr-<N>.<domain>/api/health` | Service health status check |
+| **API Liveness** | `http://localhost/api/health` | `https://pr-<N>.<domain>/api/health` | Checks that the API process responds |
+| **API Readiness** | `http://localhost/api/health/ready` | `https://pr-<N>.<domain>/api/health/ready` | Checks that Redis and PostgreSQL respond |
 | **Keycloak Realm** | `http://localhost/keycloak` | `https://pr-<N>.<domain>/keycloak` | Identity & Access Management (OIDC / OAuth2) |
 | **Traefik Dashboard** | `http://127.0.0.1:8080/` | *Disabled* | Ingress and router observability (localhost only) |
 
@@ -63,48 +67,37 @@ All incoming traffic enters via **Traefik**, which routes requests cleanly by pa
 
 ---
 
-## Quick Start (One-Command Deployment)
+## Quick Start
 
-The `docker-compose.preview.yml` compose file is a self-contained example stack. The compose files ship **no fallback secrets**, so the first step generates a `.env` with random ones:
+Use Docker with Compose v2 and a shell with `sh` and OpenSSL. The default `docker-compose.yml` includes Traefik and serves the app at `http://localhost/`.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/owhowh0/secretshare.git
 cd secretshare
 
-# 2. Create .env with random passwords and AUTH_SECRET (once; never overwrites)
+# Run once to generate .env and random service credentials.
 sh scripts/init-env.sh
 
-# 3. Ensure shared network exists
-docker network create traefik-net 2>/dev/null || true
+docker network inspect traefik-net >/dev/null 2>&1 || docker network create traefik-net
+docker compose up -d --build --wait
 
-# 4. Deploy the example preview stack
-docker compose -f docker-compose.preview.yml up -d --build
+curl -fsS http://localhost/api/health/ready
+
+# Provision the local demo user using TEST_USER_PASSWORD from .env (skips TOTP prompt)
+bash scripts/provision-keycloak-user.sh --no-otp
 ```
 
-Compose will automatically:
-- Create required networks and volumes.
-- Generate local TLS certificates for datastores via `tls-init`.
-- Bootstrap the PostgreSQL database and Keycloak schema.
-- Import the Keycloak realm and test accounts.
-- Build and start the Next.js frontend and FastAPI backend.
+Open `http://localhost/` and sign in as `testuser` using `TEST_USER_PASSWORD` from `.env` (or provision interactive 2FA users via `bash scripts/provision-keycloak-user.sh`). Send a test secret to `testuser`, open its link in the signed-in browser, and reveal it. Opening the link again should show that the secret is unavailable. Use `docker compose down` when finished.
 
-### Production / Staging vs. Development
+### Development and Deployment
 
-`docker-compose.yml` is the **staging/production** stack: the API runs with `ENVIRONMENT=production` (it refuses to start if `DATABASE_URL` or a `KEYCLOAK_*` setting is missing) and Keycloak runs in production mode (`start`). `docker-compose.dev.yml` is a small override that switches both back to development (`ENVIRONMENT=development`, Keycloak `start-dev`).
+The base stack runs the API with `ENVIRONMENT=production` and Keycloak with `start`. The development override uses `ENVIRONMENT=development` and `start-dev`. After generating `.env` and creating the shared network, start the development stack with this command.
 
 ```bash
-sh scripts/init-env.sh                                # once; or copy .env.example and fill every placeholder
-docker network create traefik-net 2>/dev/null || true # required: the stack joins this external network
-
-# Staging / production
-docker compose up -d --build
-
-# Local development
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait
 ```
 
-Compose stops with an error such as `AUTH_SECRET must be set in .env` if a required secret is missing; there are no built-in default passwords.
+Compose requires `AUTH_SECRET`, `POSTGRES_PASSWORD`, and `KEYCLOAK_ADMIN_PASSWORD` in both stacks. The pull-request workflow deploys `docker-compose.preview.yml` with shared Traefik ingress and Tailscale HTTPS.
 
 ---
 
@@ -113,13 +106,16 @@ Compose stops with an error such as `AUTH_SECRET must be set in .env` if a requi
 [`keycloak/realm-export.json`](keycloak/realm-export.json) configures the `secretshare` realm with brute-force protection, explicit redirect URIs, `directAccessGrantsEnabled: false` on the browser PKCE client (`secretshare-api`), and TOTP 2FA (`CONFIGURE_TOTP`) enabled by default for new interactive users. No hard-coded end-user password is stored in the realm export.
 
 ### End-User Account (Browser & API Testing)
-Provision a user with your `.env` credentials (or create one in the Keycloak Admin Console, which prompts for TOTP 2FA setup on first browser login):
+Provision users with generated or `.env` credentials after the stack starts (or create one in the Keycloak Admin Console, which prompts for TOTP 2FA setup on first browser login):
 ```bash
-# Interactive user (2FA TOTP required on first login):
-KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh alice '<password>' alice@example.com
+# Single user with TOTP 2FA required on first browser login:
+bash scripts/provision-keycloak-user.sh alice '<password>' alice@example.com
 
-# Automated CI/smoke test user (skips OTP prompt for secretshare-test direct grant):
-KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh --no-otp
+# Interactive 3-user setup (alice, bob, carol) with generated passwords:
+bash scripts/provision-keycloak-user.sh
+
+# Automated demo / CI user (uses TEST_USER_PASSWORD from .env, skips OTP prompt):
+bash scripts/provision-keycloak-user.sh --no-otp
 ```
 - **Realm**: `secretshare`
 - **Browser Client ID**: `secretshare-api` (Authorization Code + PKCE, `directAccessGrantsEnabled: false`)
@@ -161,6 +157,7 @@ KEYCLOAK_ADMIN_PASSWORD=... bash scripts/provision-keycloak-user.sh --no-otp
 | `KEYCLOAK_PATH` | `/keycloak` | Traefik | Ingress path prefix for Keycloak |
 | `AUTH_SECRET` | **required** | NextAuth | Secret (≥ 32 characters) for NextAuth session encryption, e.g. `openssl rand -hex 32` |
 | `ENVIRONMENT` | set by compose file | FastAPI | `production` in `docker-compose.yml`, `development` with `docker-compose.dev.yml`; production fails fast on missing settings |
+| `LOG_LEVEL` | `INFO` | FastAPI / Uvicorn | Minimum severity for application, server, and access logs |
 | `API_ROOT_PATH` | `/api` | FastAPI | Ingress path prefix for FastAPI |
 | `REDIS_CONNECT_TIMEOUT_SECONDS` / `REDIS_SOCKET_TIMEOUT_SECONDS` | `3` / `5` | FastAPI | Redis connect / per-command timeout; a hung Redis yields `503` instead of a hanging request |
 | `DB_CONNECT_TIMEOUT_SECONDS` / `DB_COMMAND_TIMEOUT_SECONDS` / `DB_POOL_TIMEOUT_SECONDS` | `5` / `10` / `10` | FastAPI | PostgreSQL connect / per-query / wait-for-pooled-connection timeouts |
@@ -199,13 +196,62 @@ SecretShare implements zero-knowledge encryption directly inside the browser usi
 
 ---
 
+## Design Decisions and Trade-offs
+
+- **Modular monolith.** FastAPI keeps storage, authorization, and auditing in separate modules within one API deployment. This keeps deployment simple and makes module boundaries explicit.
+- **Keycloak and Traefik.** Keycloak owns sessions and issues tokens. Traefik routes the app, API, and login through one origin. Redirect URIs and proxy settings therefore need to match each environment.
+- **Redis and one-time reveal.** TTLs expire unread ciphertext. A Lua script checks the recipient and deletes the envelope atomically, so concurrent reveals can deliver it at most once.
+- **Availability during dependency failures.** The rate limiter allows requests through if Redis cannot enforce the limit. Audit writes can fail without blocking a reveal. These choices favor availability at the cost of temporary rate-limit enforcement or incomplete audit records.
+
+## Known Limitations
+
+- Device private keys are extractable. The design trusts the JavaScript served to the browser and the browser environment storing those keys.
+- The API sees routing metadata, including the recipient, TTL, and ciphertext size. Authorization uses recipient ownership.
+- JWT issuer validation uses `KEYCLOAK_ISSUER` (normalizing default `:80`/`:443` equivalents) and the imported realm configures explicit redirect URIs, `bruteForceProtected`, `sslRequired: external`, and no hard-coded end-user password.
+- Permanent legacy staging (`deploy-staging.yml`) was retired because it failed on the remote host; the local Docker Compose stack is the primary exam deployment path (with `deploy-manual.yml` available for manual Tailscale deployment).
+
+## Security Improvements
+
+- **AUD-6.** Reveal and existence checks send the secret ID in the request body. Access logs redact IDs in legacy paths and omit query strings. See the [before-and-after log evidence](api/docs/security/evidence/aud-6-access-log.md).
+- **CSP.** The web app sends a per-request script nonce. The production CSP suite checks the headers and page markup, and the [browser evidence](docs/security/evidence/csp-console-evidence.txt) records the enforcement check.
+
+For route methods, authentication, payloads, and error codes, see the [API contract](api/docs/architecture/api-contract.md).
+
+---
+
 ## Running Automated Tests
 
-### Python Unit Tests
+After installing the dependencies below, run the quick check for your change from the repository root.
+
+```text
+python scripts/check.py api
+python scripts/check.py web
+```
+
+The API check runs pytest and prints skip reasons. The web check generates Next.js route types, checks TypeScript, and runs the crypto unit tests. The [CI workflows](#cicd--deployment-workflows) also cover the datastores, live OAuth, TLS, and the production web build and CSP.
+
+### API Tests
+
+Install the test dependencies in the Python environment you use to run the checks.
+
 ```bash
 cd api
-pytest tests/ -v -m "not integration"
+python -m pip install -r requirements-dev.txt
 ```
+
+For a focused check, run `python -m pytest tests/test_api.py -k readiness -q` from `api/`.
+
+For the datastore-backed tests, use dedicated PostgreSQL and Redis test instances. From `api/`, export both test URLs and apply the schema before running the check from the repository root. See the [API workflow](.github/workflows/test-api.yml) for the service setup.
+
+```bash
+export TEST_DATABASE_URL='postgresql+asyncpg://secretshare:<test-password>@127.0.0.1:5432/secretshare'
+export TEST_REDIS_URL='redis://127.0.0.1:6379/0'
+DATABASE_URL="$TEST_DATABASE_URL" python -m alembic upgrade head
+cd ..
+python scripts/check.py api
+```
+
+The database and Redis integration cases skip when their corresponding test URLs are unset.
 
 ### TLS Certificate & Configuration Tests
 ```bash
@@ -220,6 +266,31 @@ cd api
 python -m pytest -v -m integration tests/test_oauth_integration.py
 ```
 
+### Web Tests
+
+Use Bun 1.4.5 and Node.js 22.18 or later. Install from the lockfile.
+
+```bash
+cd web
+bun install --frozen-lockfile
+```
+
+For a focused crypto check, run `bun run test:unit` from `web/`. For CSP, start the production stack and run the security tests from `web/` with its URL.
+
+```bash
+CSP_TEST_URL=http://localhost bun run test:security
+```
+
+### API Health Probes
+
+The Docker image uses `GET /health` for liveness. It returns `200` when the API can answer an HTTP request, even during a datastore outage.
+
+The CI and preview deployment smoke tests use `GET /api/health/ready` through the proxy. The API checks Redis with `PING` and PostgreSQL with `SELECT 1` in parallel, allowing up to three seconds per check. It returns `200` with `status: ready` when both reply, or `503` with `status: not_ready` and a status for each dependency. A development instance without a configured PostgreSQL database also reports `503` on readiness.
+
+### API Logs
+
+Use `docker compose logs -f api` to inspect API logs. Each application and Uvicorn log entry includes a UTC timestamp, level, logger name, and request ID. Responses carry the same ID in `X-Request-ID`. Startup and shutdown entries use `-` as the request ID.
+
 ---
 
 ## CI/CD & Deployment Workflows
@@ -227,13 +298,42 @@ python -m pytest -v -m integration tests/test_oauth_integration.py
 GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows/):
 
 1. **API & Security Tests** ([`test-api.yml`](.github/workflows/test-api.yml)):
-   - Runs on pull requests and pushes to development branches.
-   - Executes unit tests, migration checks, and full OAuth integration tests against Dockerized dependencies.
+   - Runs on pull requests and pushes to development branches (`main`, `develop`, `feat/**`).
+   - Executes `ruff check` linting, database migrations, unit & security tests, and live OAuth integration tests.
+   - Publishes JUnit XML test reports, Cobertura coverage XML artifacts, and step summaries to `$GITHUB_STEP_SUMMARY`.
 2. **TLS Verification** ([`test-tls.yml`](.github/workflows/test-tls.yml)):
-   - Verifies certificate generation script, permissions, and TLS settings.
-3. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
+   - Verifies certificate generation script, permissions, SSL contexts, and TLS settings.
+   - Generates coverage reports and JUnit artifacts.
+3. **Web Tests** ([`test-web.yml`](.github/workflows/test-web.yml)):
+   - The `Run web tests` check runs on pushes and pull requests. It checks TypeScript, runs the crypto unit tests, and checks CSP against the standalone production build.
+   - Download `web-test-results` from the workflow run for JUnit reports and the production server log.
+4. **Security & Dependency Audit** ([`security.yml`](.github/workflows/security.yml)):
+   - Runs Gitleaks secret scanner on full Git history to prevent credential leaks.
+   - Performs Python SCA via `pip-audit` on `api/requirements.txt`.
+   - Performs frontend dependency auditing via `bun audit` on `web/bun.lock`.
+5. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
    - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale.
    - Provides full HTTPS on a dedicated subdomain (`https://pr-<N>.<domain>/`).
    - Runs automated end-to-end smoke tests (auth, secret lifecycle, routing).
-4. **Staging Deployment** ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)):
-   - **Manually executable via `workflow_dispatch` (only on `main`)**: Deploys the latest `main` branch to the permanent staging environment via Tailscale SSH on demand.
+6. **Manual Tailscale Deployment** ([`deploy-manual.yml`](.github/workflows/deploy-manual.yml)):
+   - **Manually executable via `workflow_dispatch`**: Deploys a selected branch to a host over Tailscale SSH, provisions mock users, and runs post-deployment verification.
+   - Legacy `deploy-staging.yml` was retired in favor of running the base `docker-compose.yml` stack locally for the exam demo.
+
+### Branch Protection & Merge Enforcement (`main`)
+
+To ensure stability and prevent broken builds or regression on `main`:
+- **No Direct Pushes**: Direct pushes to `main` are rejected. All changes must be proposed via pull requests.
+- **Required Status Checks**: Merging requires passing status checks:
+  - `Run API tests` (`test-api.yml`)
+  - `Run OAuth live integration tests` (`test-api.yml`)
+  - `Run TLS tests` (`test-tls.yml`)
+  - `Run web tests` (`test-web.yml`)
+  - `Secret scanning (Gitleaks)` (`security.yml`)
+  - `Python dependency audit (pip-audit)` (`security.yml`)
+  - `Frontend dependency audit (bun audit)` (`security.yml`)
+- **Strict Linear History**: Branches must be up to date with `main` before merging.
+- **Audit Evidence**: Detailed policy settings and rejection evidence are documented in [branch-protection-rules.md](docs/security/evidence/branch-protection-rules.md).
+
+### Test Reports
+
+Open the run in GitHub Actions to view job results and failures. Web CI uploads `web-test-results` with JUnit XML and the production server log. The [CI reporting branch's API run](https://github.com/owhowh0/secretshare/actions/runs/45686596951) shows the API and OAuth test artifacts, and its [TLS run](https://github.com/owhowh0/secretshare/actions/runs/45686597008) shows the TLS artifacts.
