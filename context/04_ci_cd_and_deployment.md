@@ -46,15 +46,14 @@ Runs on pushes and PRs:
 Runs only for PRs from this repository whose author is `OWNER`, `MEMBER` or `COLLABORATOR`.
 
 ### Deploy steps (remote script over `tailscale ssh root@staging-server`)
-1. Ensure the shared `traefik-net` network and the global `traefik` container (ports :80/:8080, `forwardedHeaders.trustedIPs` = private ranges) exist. An older router without that flag is recreated.
-2. Clone `/opt/secretshare` if needed, then sync the worktree `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`.
-3. Write `.env`, reusing existing secrets if a `.env` is already there: `PR_NUMBER`, `POSTGRES_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `AUTH_SECRET`, `TS_AUTHKEY`, `PR_HOSTNAME=pr-<N>.<tailnet>.ts.net`.
-4. Patch `tailscale/serve.json` and the realm redirect URIs with the PR hostname.
-5. Run `docker compose -p pr-<N> -f docker-compose.preview.yml up -d --build`. On failure it runs `down -v` and retries once.
-6. Insert `https://<PR_HOSTNAME>/*` (and `*`) into Keycloak's `redirect_uris` via `psql`, because a persisted Keycloak DB skips the realm import.
-7. Wait for the tailscale sidecar to reach `Running`, activate `tailscale serve` for :443 and :80, and add the node IP to the server's `/etc/hosts`.
-8. Run the smoke battery against `https://<PR_HOSTNAME>` (§4).
-9. Print `=== Preview deployment and all verification tests passed successfully! ===`.
+1. Clone `/opt/secretshare` if needed, then sync the worktree `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`.
+2. Write `.env`, reusing existing secrets if a `.env` is already there: `PR_NUMBER`, `POSTGRES_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `AUTH_SECRET`, `TS_AUTHKEY`, `PR_HOSTNAME=pr-<N>.<tailnet>.ts.net`.
+3. Patch `tailscale/serve.json` (proxying directly to `web:3000` over the PR's isolated Docker network) and the realm redirect URIs with the PR hostname.
+4. Run `docker compose -p pr-<N> -f docker-compose.preview.yml up -d --build`. On failure it runs `down -v` and retries once.
+5. Insert `https://<PR_HOSTNAME>/api/auth/callback/keycloak` into Keycloak's `redirect_uris` via `psql`, because a persisted Keycloak DB skips the realm import.
+6. Wait for the tailscale sidecar to reach `Running`, activate `tailscale serve` for :443 and :80 to `http://web:3000`, and add the node IP to the server's `/etc/hosts`.
+7. Run the smoke battery against `https://<PR_HOSTNAME>` (§4).
+8. Print `=== Preview deployment and all verification tests passed successfully! ===`.
 
 After the SSH step, the job **greps `deploy.log` for that final line and fails if it's missing** (troubleshooting §9). Every `docker compose exec -T` in the heredoc must keep its `</dev/null`.
 

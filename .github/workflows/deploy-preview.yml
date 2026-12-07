@@ -61,40 +61,6 @@ jobs:
             PR_HOSTNAME="${PR_HOSTNAME}"
             PREVIEW_URL="https://${PR_HOSTNAME}"
 
-            echo "=== Ensuring base traefik router exists ==="
-            docker network inspect traefik-net >/dev/null 2>&1 || docker network create traefik-net
-            # Previews reach Traefik through each PR's tailscale sidecar, so
-            # Traefik must keep the X-Forwarded-For the sidecar sets (the
-            # tailnet client IP) instead of replacing it with the sidecar's
-            # own address. Only private Docker ranges are trusted; tailnet
-            # clients hitting :80 directly (100.64.0.0/10) are not. A router
-            # started without this flag is recreated once (a brief blip for
-            # every running preview).
-            TRAEFIK_TRUSTED_IPS="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-            TRAEFIK_CONSTRAINT='LabelRegex(`com.docker.compose.project`, `^pr-`)'
-            if [ -n "$(docker ps -aq -f name=^traefik$)" ] && { \
-               ! docker inspect traefik --format '{{join .Args " "}}' | grep -qF "forwardedHeaders.trustedIPs=${TRAEFIK_TRUSTED_IPS}" || \
-               ! docker inspect traefik --format '{{join .Args " "}}' | grep -qF "constraints=${TRAEFIK_CONSTRAINT}"; }; then
-              echo "-> Recreating traefik with forwardedHeaders.trustedIPs and preview-only constraints"
-              docker rm -f traefik
-            fi
-            if [ -z "$(docker ps -q -f name=^traefik$)" ]; then
-              docker rm -f traefik >/dev/null 2>&1 || true
-              docker run -d \
-                --name traefik \
-                --restart unless-stopped \
-                -p 80:80 \
-                -v /var/run/docker.sock:/var/run/docker.sock:ro \
-                --network traefik-net \
-                traefik:latest \
-                --providers.docker=true \
-                --providers.docker.exposedbydefault=false \
-                --providers.docker.network=traefik-net \
-                --providers.docker.constraints="${TRAEFIK_CONSTRAINT}" \
-                --entrypoints.web.address=:80 \
-                --entrypoints.web.forwardedHeaders.trustedIPs="${TRAEFIK_TRUSTED_IPS}"
-            fi
-
             if [ ! -d "${REPO_DIR}/.git" ]; then
               echo "=== Initializing repository in ${REPO_DIR} ==="
               rm -rf "${REPO_DIR}"
@@ -151,7 +117,7 @@ jobs:
             if [ -f "${WORKTREE_DIR}/tailscale/serve.json" ]; then
               sed -i "s/\\\${TS_CERT_DOMAIN}/${PR_HOSTNAME}/g" "${WORKTREE_DIR}/tailscale/serve.json"
             else
-              printf '{\n  "TCP": {\n    "443": { "HTTPS": true },\n    "80": { "HTTP": true }\n  },\n  "Web": {\n    "%s:443": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://traefik:80"\n        }\n      }\n    },\n    "%s:80": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://traefik:80"\n        }\n      }\n    }\n  }\n}\n' "${PR_HOSTNAME}" "${PR_HOSTNAME}" > "${WORKTREE_DIR}/tailscale/serve.json"
+              printf '{\n  "TCP": {\n    "443": { "HTTPS": true },\n    "80": { "HTTP": true }\n  },\n  "Web": {\n    "%s:443": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://web:3000"\n        }\n      }\n    },\n    "%s:80": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://web:3000"\n        }\n      }\n    }\n  }\n}\n' "${PR_HOSTNAME}" "${PR_HOSTNAME}" > "${WORKTREE_DIR}/tailscale/serve.json"
             fi
 
             # Add exact PR callback URI and web origin to realm-export.json (no wildcards)
@@ -186,8 +152,8 @@ jobs:
             done
 
             echo "=== Activating Tailscale Serve on port 443 (HTTPS) & 80 (HTTP) ==="
-            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null tailscale tailscale serve --bg --https=443 / http://traefik:80 || true
-            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null tailscale tailscale serve --bg --http=80 http://traefik:80 || true
+            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null tailscale tailscale serve --bg --https=443 / http://web:3000 || true
+            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null tailscale tailscale serve --bg --http=80 http://web:3000 || true
             docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null tailscale tailscale serve status || true
 
             if [ -n "${PR_IP}" ]; then

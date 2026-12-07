@@ -265,12 +265,21 @@ class TestDeploymentWiring:
         assert run.call_args.args == ("app.main:app",)
         assert run.call_args.kwargs["proxy_headers"] is False
 
-    def test_preview_traefik_keeps_sidecar_forwarded_headers(self):
+    def test_preview_tailscale_proxies_directly_to_web(self):
+        serve_cfg = (REPO_ROOT / "tailscale" / "serve.json").read_text(encoding="utf-8")
         workflow = (REPO_ROOT / ".github" / "workflows" / "deploy-preview.yml").read_text(
             encoding="utf-8"
         )
+        preview = yaml.safe_load(
+            (REPO_ROOT / "docker-compose.preview.yml").read_text(encoding="utf-8")
+        )
 
-        assert '--entrypoints.web.forwardedHeaders.trustedIPs="${TRAEFIK_TRUSTED_IPS}"' in workflow
-        assert 'TRAEFIK_TRUSTED_IPS="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"' in workflow
-        # An already-running router without the flag must be replaced.
-        assert "docker rm -f traefik" in workflow
+        assert "http://web:3000" in serve_cfg
+        assert "traefik" not in serve_cfg
+        assert "http://web:3000" in workflow
+        assert "traefik:latest" not in workflow
+        assert "traefik-net" not in workflow
+        assert "traefik-net" not in preview.get("networks", {})
+        for svc in preview.get("services", {}).values():
+            labels = svc.get("labels", [])
+            assert not any("traefik." in str(label) for label in labels)
