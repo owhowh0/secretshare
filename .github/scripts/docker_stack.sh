@@ -4,7 +4,6 @@ set -euo pipefail
 # Manages the Docker Compose stack lifecycle for CI integration jobs.
 # Usage:
 #   docker_stack.sh ci-env   # Writes throwaway .env and exports KC_PWD / TEST_USER_PWD to GITHUB_ENV
-#   docker_stack.sh build    # Builds api and web Docker images
 #   docker_stack.sh up       # Starts db, keycloak, web, and api and waits for health
 #   docker_stack.sh logs     # Prints logs for all stack services
 #   docker_stack.sh down     # Tears down containers and volumes
@@ -38,10 +37,6 @@ TEST_USER_PASSWORD=${TEST_USER_PWD}
 EOF
     ;;
 
-  build)
-    docker compose -f "${COMPOSE_FILE}" build api web
-    ;;
-
   up)
     docker compose -f "${COMPOSE_FILE}" up -d --wait db keycloak web api
     ;;
@@ -55,7 +50,7 @@ EOF
     ;;
 
   *)
-    echo "Usage: $0 {ci-env|build|up|logs|down}" >&2
+    echo "Usage: $0 {ci-env|up|logs|down}" >&2
     exit 1
     ;;
 esac
