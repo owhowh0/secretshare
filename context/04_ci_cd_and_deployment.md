@@ -1,104 +1,91 @@
 # CI/CD & Deployment
 
-Five GitHub Actions workflows live in `.github/workflows/`. Tests, security audits, and preview deploys run on every PR. Staging is manual.
+Three multistage GitHub Actions workflows live in `.github/workflows/`, backed by shared helper scripts in `.github/scripts/`.
 
-| Workflow | Trigger | What it does |
+| Workflow | Trigger | Stages |
 | :--- | :--- | :--- |
-| `test-api.yml` | PRs; pushes to `main`, `develop`, `feat/**` | Ruff linting, unit/security tests, OAuth live tests, coverage & JUnit artifacts |
-| `test-tls.yml` | same | `tests/test_tls.py` only, coverage & JUnit artifacts |
-| `test-web.yml` | PRs; all pushes | Next.js typegen, `tsc`, crypto unit tests, production build, CSP tests, JUnit artifacts |
-| `security.yml` | PRs; pushes to `main`, `develop`, `feat/**` | Gitleaks secret scan, `pip-audit` for API, `bun audit` for web |
-| `deploy-preview.yml` | PR opened / synchronize / reopened / closed | Per-PR preview on `staging-server` plus the smoke battery; teardown on close |
-| `deploy-manual.yml` | **`workflow_dispatch` only** | Manual Tailscale SSH deploy and smoke verification |
+| `ci.yml` | All pushes & pull requests | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Test & Build** (`api-tests` [includes TLS], `web-tests`, `docker-build`) → **3. Integration** (`oauth-integration`) |
+| `deploy-preview.yml` | PR opened / synchronize / reopened / closed | **1. `deploy`** (worktree, `.env`, `docker-compose.preview.yml`, Tailscale Serve) → **2. `verify`** (provision user + `run_smoke_suite.sh`) → **3. `notify`** (summary + PR comment); `cleanup-preview` on close |
+| `deploy-manual.yml` | **`workflow_dispatch` only** | **1. `deploy`** (sync `$HOME/secretshare`, `docker-compose.home.yml`, readiness) → **2. `verify`** (provision users + `run_smoke_suite.sh`) |
 
 ---
 
-## 1. `test-api.yml`
+## 1. `ci.yml` (Unified Multistage CI)
 
-### Job `test` (Run API tests)
-- Python 3.12, `pip install -r requirements.txt -r requirements-dev.txt` (including `ruff` and `pytest-cov`).
-- **Lint step:** `ruff check app tests` (fails on unused imports or style errors).
-- Service containers: `postgres:16` and `redis:7`, with `DATABASE_URL`, `TEST_DATABASE_URL` and `TEST_REDIS_URL` pointing at them.
-- `python -m alembic upgrade head`.
-- Runs pytest with `--junitxml=test-results/junit.xml --cov=app --cov-report=xml:test-results/coverage.xml --cov-report=term`.
-- **Skip gate:** runs `pytest tests/security` again and fails if anything was skipped. The security suites skip themselves without Redis or Postgres, and the gate stops CI from going green without asserting the invariants.
-- **Reporting & Artifacts:** uploads JUnit XML and Cobertura coverage XML as actions artifacts and appends pass/fail/coverage summary table to `$GITHUB_STEP_SUMMARY`.
+### Stage 1: Lint & Security Scans (Parallel)
+- **`api-lint`**: Python 3.12 + `ruff==0.8.4` (`ruff check app tests`).
+- **`web-typecheck`**: Node 22 + Bun `1.4.5` (`bunx next typegen && bunx tsc --noEmit`).
+- **`secret-scan`**: Gitleaks (`gitleaks/gitleaks-action@v2`) full history scan (`fetch-depth: 0`) against `.gitleaks.toml`.
+- **`pip-audit`**: Scans `api/requirements.txt` against PyPI/OSV vulnerability databases.
+- **`web-audit`**: Scans frontend dependencies in `web/bun.lock` (`bun audit`).
 
-### Job `oauth-integration` (Run OAuth live integration tests)
-- Generates a throwaway `.env` and runs `docker compose up -d --wait db keycloak web api` (the local `docker-compose.yml`).
-- Runs `test_web_routing.sh`, `test_api_docs.sh` (verifying `/api/docs` returns `404` in production), and a realm check against `http://localhost:80`.
-- Runs `pytest -m integration tests/test_oauth_integration.py` with JUnit and coverage collection.
-- Publishes OAuth test summary to `$GITHUB_STEP_SUMMARY` and uploads artifacts.
+### Stage 2: Unit, Security, TLS & Docker Build (`needs` on Stage 1)
+- **`api-tests`** (`needs: [api-lint]`):
+  - Service containers: `postgres:16` and `redis:7`.
+  - Runs `alembic upgrade head` and `pytest -q --strict-markers` across all API, security, and TLS tests (`tests/test_tls.py` is now included here rather than in a separate workflow).
+  - **Skip gate:** runs `pytest tests/security` again and fails if anything was skipped.
+  - Publishes JUnit XML (`test-results/junit.xml`), Cobertura coverage XML (`test-results/coverage.xml`), and `$GITHUB_STEP_SUMMARY` via `.github/scripts/report_summary.py`.
+- **`web-tests`** (`needs: [web-typecheck]`):
+  - Runs crypto unit tests (`tests/unit/crypto.test.mjs`), builds the production Next.js app, and runs CSP tests (`tests/security/csp.test.mjs`) against the standalone server. Uploads `web-test-results`.
+- **`docker-build`** (`needs: [api-lint, web-typecheck]`):
+  - Verifies `api/Dockerfile` and `web/Dockerfile` build cleanly via `.github/scripts/docker_stack.sh build`.
 
-## 2. `test-tls.yml`
-Runs `python -m pytest tests/test_tls.py` with `--junitxml`, `--cov=app`, and uploads artifacts: the `tls_ca_cert` setting, the SSL contexts for the engine and Redis, and the artefacts produced by `tls/generate.sh` (including `ca.srl`).
-
-## 3. `security.yml`
-Runs on pushes and PRs:
-- **Gitleaks (`gitleaks/gitleaks-action@v2`):** full history scan (`fetch-depth: 0`) against `.gitleaks.toml`.
-- **pip-audit:** scans `api/requirements.txt` against PyPI/OSV vulnerability databases.
-- **bun audit:** scans frontend dependencies in `web/bun.lock`.
+### Stage 3: Full-Stack Integration (`needs: [api-tests, web-tests, docker-build]`)
+- **`oauth-integration`**:
+  - Uses `.github/scripts/docker_stack.sh` (`ci-env`, `up`, `logs`, `down`) to manage the `docker-compose.yml` stack (`db`, `keycloak`, `web`, `api`).
+  - Provisions `testuser` via `scripts/provision-keycloak-user.sh --no-otp`.
+  - Runs `test_web_routing.sh`, `test_api_docs.sh` (verifying `/api/docs` returns `404` in production), and a realm check against `http://localhost:80`.
+  - Runs `pytest -v -m integration tests/test_oauth_integration.py` with JUnit + coverage reporting.
 
 ---
 
-## 4. `deploy-preview.yml`
+## 2. `deploy-preview.yml` (Multistage PR Previews)
 
 Runs only for PRs from this repository whose author is `OWNER`, `MEMBER` or `COLLABORATOR`.
 
-### Deploy steps (remote script over `tailscale ssh root@staging-server`)
-1. Clone `/opt/secretshare` if needed, then sync the worktree `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`.
-2. Write `.env`, reusing existing secrets if a `.env` is already there: `PR_NUMBER`, `POSTGRES_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `AUTH_SECRET`, `TS_AUTHKEY`, `PR_HOSTNAME=pr-<N>.<tailnet>.ts.net`.
-3. Patch `tailscale/serve.json` (proxying directly to `web:3000` over the PR's isolated Docker network) and the realm redirect URIs with the PR hostname.
-4. Run `docker compose -p pr-<N> -f docker-compose.preview.yml up -d --build`. On failure it runs `down -v` and retries once.
-5. Insert `https://<PR_HOSTNAME>/api/auth/callback/keycloak` into Keycloak's `redirect_uris` via `psql`, because a persisted Keycloak DB skips the realm import.
-6. Wait for the tailscale sidecar to reach `Running`, activate `tailscale serve` for :443 and :80 to `http://web:3000`, and add the node IP to the server's `/etc/hosts`.
-7. Run the smoke battery against `https://<PR_HOSTNAME>` (§4).
-8. Print `=== Preview deployment and all verification tests passed successfully! ===`.
-
-After the SSH step, the job **greps `deploy.log` for that final line and fails if it's missing** (troubleshooting §9). Every `docker compose exec -T` in the heredoc must keep its `</dev/null`.
-
-It then writes a step summary and posts or updates a sticky PR comment with the preview links.
-
-### Teardown (`cleanup-preview`, on PR close)
-`docker compose -p pr-<N> down -v`, remove the worktree and branch, and clean the `/etc/hosts` entry.
+1. **Stage 1 — `deploy`**: Connects via `tailscale/github-action@v4`, syncs `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`, writes `.env` (reusing existing secrets if present), patches `tailscale/serve.json` (proxying directly to `http://web:3000`) and `keycloak/realm-export.json`, runs `docker compose -p pr-<N> -f docker-compose.preview.yml up -d --build` (retrying after `down -v` on failure), calls `.github/scripts/sync_keycloak_redirect.sh`, activates `tailscale serve` for :443 and :80, updates `/etc/hosts`, and waits for readiness via `.github/scripts/wait_services_ready.sh`.
+2. **Stage 2 — `verify`** (`needs: deploy`): Provisions `testuser` and runs `.github/scripts/run_smoke_suite.sh` against `https://<PR_HOSTNAME>`.
+3. **Stage 3 — `notify`** (`needs: [deploy, verify]`): Writes the step summary and posts/updates the sticky PR comment with preview links.
+4. **Teardown (`cleanup-preview`, on PR close)**: `docker compose -p pr-<N> down -v`, removes the worktree and branch, and cleans `/etc/hosts`.
 
 ---
 
-## 4. Smoke Battery (`.github/scripts/`)
+## 3. `deploy-manual.yml` (Multistage Manual Deploy)
 
-All scripts take the base URL and use `curl -k`.
+Triggered via `workflow_dispatch` with optional `ref` and `seed_mock_users`:
+1. **Stage 1 — `deploy`**: Syncs `$HOME/secretshare`, initializes `.env` and free ports, writes `docker-compose.home.yml`, runs `docker compose up -d --build --wait`, syncs Keycloak redirect URI via `.github/scripts/sync_keycloak_redirect.sh`, and waits for readiness.
+2. **Stage 2 — `verify`** (`needs: deploy`): Provisions `testuser` (and optional mock 2FA users) and runs `.github/scripts/run_smoke_suite.sh`.
 
-| Script | Checks |
+---
+
+## 4. Shared CI/CD & Smoke Scripts (`.github/scripts/`)
+
+| Script | Purpose |
 | :--- | :--- |
-| `wait_services_ready.sh` | Polls `/`, `/api/health/ready` and `/keycloak/realms/secretshare` until all return 200. Dumps diagnostics on timeout. |
+| `docker_stack.sh` | CI Docker Compose lifecycle (`ci-env`, `build`, `up`, `logs`, `down`) |
+| `sync_keycloak_redirect.sh` | Idempotently registers exact callback URI in Keycloak's Postgres DB and drops `*` wildcard |
+| `run_smoke_suite.sh` | Runs the 4 smoke checks below in sequence and cleans up `.token_tmp` |
+| `wait_services_ready.sh` | Polls `/`, `/api/health/ready` and `/keycloak/realms/secretshare` until all return 200 |
 | `test_web_routing.sh` | HTML and Next.js asset delivery |
-| `test_api_docs.sh` | `/api/health`, `/api/health/ready`, `/api/docs` & `/api/openapi.json` (`200` in dev/preview, `404` when `EXPECT_DOCS=false` in production) |
-| `test_auth_keycloak.sh` | NextAuth providers, OIDC discovery, password grant via `secretshare-test` (the token is saved for the next script), `/api/me`, 401 without a token, 401 with a bad token |
-| `test_secret_lifecycle.sh` | (1) Recipient lifecycle: create for `testuser` → reveal 200 → second reveal 404. (2) **Denied reveals don't burn:** a secret addressed to `someone-else-e2e` gets 403 twice as `testuser`, `POST /api/secrets/exists` still says `true`, an unauthenticated reveal gets 401/403, and the secret still exists. (3) TTL: 3600 → 201 with `expires_at`; 10 and 86401 → 422. |
-
-The scripts build envelopes with fixed dummy key material (the server never inspects it). When the create/reveal contract changes, update `envelope()` in `test_secret_lifecycle.sh`.
-
-Rate limits are per client IP (10 creates per minute). All smoke requests come from the same runner, and the battery uses 5 creates.
+| `test_api_docs.sh` | `/api/health`, `/api/health/ready`, `/api/docs` & `/api/openapi.json` (`200` in dev/preview, `404` when `EXPECT_DOCS=false`) |
+| `test_auth_keycloak.sh` | NextAuth providers, OIDC discovery, password grant via `secretshare-test`, `/api/me`, 403 without token, 401 with bad token |
+| `test_secret_lifecycle.sh` | Recipient lifecycle, denied reveals don't burn, and TTL validation |
+| `report_summary.py` | Renders JUnit & Cobertura coverage markdown tables to `$GITHUB_STEP_SUMMARY` |
 
 ---
 
-## 5. Legacy `deploy-staging.yml` (Retired) & `deploy-manual.yml`
-The legacy `deploy-staging.yml` workflow was retired in favor of running the base `docker-compose.yml` stack locally for the exam demo (T6). `deploy-manual.yml` remains available for manual Tailscale SSH deployments.
+## 5. Branch Protection & Merge Policies
 
----
-
-## 6. Branch Protection & Merge Policies
-
-Targets `main` (requires repository admin activation in GitHub Settings) to prevent broken builds and unreviewed changes:
-- Direct pushes to `main` are rejected.
-- All merges require a Pull Request with approved reviews.
-- Mandatory status checks before merge:
-  - `Run API tests`
-  - `Run OAuth live integration tests`
-  - `Run TLS tests`
-  - `Run web tests`
+Targets `main` (requires repository admin activation in GitHub Settings):
+- Direct pushes to `main` are rejected; all merges require a Pull Request with approved reviews and strict linear history.
+- Mandatory status checks before merge (`ci.yml`):
+  - `API Lint (Ruff)`
+  - `Web Typecheck`
   - `Secret scanning (Gitleaks)`
   - `Python dependency audit (pip-audit)`
   - `Frontend dependency audit (bun audit)`
-- Strict linear history: branch must be up to date before merge.
+  - `Run API & TLS tests`
+  - `Run web tests`
+  - `Build Docker images`
+  - `Run OAuth live integration tests`
 - Evidence and reproduction documented in `docs/security/evidence/branch-protection-rules.md`.

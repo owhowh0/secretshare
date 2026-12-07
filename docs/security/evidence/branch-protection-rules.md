@@ -19,14 +19,16 @@ To prevent broken builds, test regressions, and unreviewed code from entering pr
    - Require approvals before merging.
    - Dismiss stale pull request approvals when new commits are pushed.
 2. **Require status checks to pass before merging:**
-   - Status checks must be green:
-     - `Run API tests` ([`test-api.yml`](../../../.github/workflows/test-api.yml))
-     - `Run OAuth live integration tests` ([`test-api.yml`](../../../.github/workflows/test-api.yml))
-     - `Run TLS tests` ([`test-tls.yml`](../../../.github/workflows/test-tls.yml))
-     - `Run web tests` ([`test-web.yml`](../../../.github/workflows/test-web.yml))
-     - `Secret scanning (Gitleaks)` ([`security.yml`](../../../.github/workflows/security.yml))
-     - `Python dependency audit (pip-audit)` ([`security.yml`](../../../.github/workflows/security.yml))
-     - `Frontend dependency audit (bun audit)` ([`security.yml`](../../../.github/workflows/security.yml))
+   - Status checks must be green ([`ci.yml`](../../../.github/workflows/ci.yml)):
+     - `API Lint (Ruff)`
+     - `Web Typecheck`
+     - `Secret scanning (Gitleaks)`
+     - `Python dependency audit (pip-audit)`
+     - `Frontend dependency audit (bun audit)`
+     - `Run API & TLS tests`
+     - `Run web tests`
+     - `Build Docker images`
+     - `Run OAuth live integration tests`
    - **Require branches to be up to date before merging** (strict linear integration).
 3. **Do not allow bypassing the above settings:**
    - Applies to administrators and all contributors alike.
@@ -49,11 +51,13 @@ error: failed to push some refs to 'https://github.com/owhowh0/secretshare.git'
 ```
 
 ### Expected Pull Request Status Check Gate:
-All PRs targeting `main` must show green status indicators on all required jobs:
-- `Test API / Run API tests`
-- `Test API / Run OAuth live integration tests`
-- `Test TLS / Run TLS tests`
-- `Test Web / Run web tests`
-- `Security & Dependency Audit / Secret scanning (Gitleaks)`
-- `Security & Dependency Audit / Python dependency audit (pip-audit)`
-- `Security & Dependency Audit / Frontend dependency audit (bun audit)`
+All PRs targeting `main` must show green status indicators on all required jobs in `CI`:
+- `CI / API Lint (Ruff)`
+- `CI / Web Typecheck`
+- `CI / Secret scanning (Gitleaks)`
+- `CI / Python dependency audit (pip-audit)`
+- `CI / Frontend dependency audit (bun audit)`
+- `CI / Run API & TLS tests`
+- `CI / Run web tests`
+- `CI / Build Docker images`
+- `CI / Run OAuth live integration tests`
