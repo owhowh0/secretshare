@@ -2,8 +2,6 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -323,6 +321,7 @@ jobs:
   # ===========================================================================
   oauth-integration:
     name: Run OAuth live integration tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: [api-tests, web-tests]
     runs-on: ubuntu-latest
 
