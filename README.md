@@ -300,7 +300,7 @@ GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows
 1. **Unified Multistage CI Pipeline** ([`ci.yml`](.github/workflows/ci.yml)):
    - Runs on all pushes and pull requests across three stages:
      - **Stage 1 (Lint & Security)**: `API Lint (Ruff)`, `Web Typecheck`, `Secret scanning (Gitleaks)`, `Python dependency audit (pip-audit)`, and `Frontend dependency audit (bun audit)`.
-     - **Stage 2 (Tests & Docker Build)**: `Run API & TLS tests` (migrations, unit/security/TLS pytest suite with skip-gate, JUnit + coverage artifacts), `Run web tests` (crypto unit tests, production build, CSP tests), and `Build Docker images` (`docker_stack.sh build`).
+     - **Stage 2 (Tests)**: `Run API & TLS tests` (migrations, unit/security/TLS pytest suite with skip-gate, JUnit + coverage artifacts) and `Run web tests` (crypto unit tests, production build, CSP tests).
      - **Stage 3 (Full-Stack Integration)**: `Run OAuth live integration tests` (`docker_stack.sh up`, Keycloak provisioning, routing/docs smoke checks, live OAuth pytest suite, JUnit + coverage artifacts, teardown).
 2. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
    - Multistage (`deploy` → `verify` → `notify`, plus `cleanup-preview` on close).
@@ -321,7 +321,6 @@ To ensure stability and prevent broken builds or regression on `main`:
   - `Frontend dependency audit (bun audit)` (`ci.yml`)
   - `Run API & TLS tests` (`ci.yml`)
   - `Run web tests` (`ci.yml`)
-  - `Build Docker images` (`ci.yml`)
   - `Run OAuth live integration tests` (`ci.yml`)
 - **Strict Linear History**: Branches must be up to date with `main` before merging.
 - **Audit Evidence**: Detailed policy settings and rejection evidence are documented in [branch-protection-rules.md](docs/security/evidence/branch-protection-rules.md).

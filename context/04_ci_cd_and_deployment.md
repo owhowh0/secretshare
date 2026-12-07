@@ -4,7 +4,7 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 
 | Workflow | Trigger | Stages |
 | :--- | :--- | :--- |
-| `ci.yml` | All pushes & pull requests | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Test & Build** (`api-tests` [includes TLS], `web-tests`, `docker-build`) → **3. Integration** (`oauth-integration`) |
+| `ci.yml` | Push to `main` & all pull requests | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Tests** (`api-tests` [includes TLS], `web-tests`) → **3. Integration** (`oauth-integration`) |
 | `deploy-preview.yml` | PR opened / synchronize / reopened / closed | **1. `deploy`** (worktree, `.env`, `docker-compose.preview.yml`, Tailscale Serve) → **2. `verify`** (provision user + `run_smoke_suite.sh`) → **3. `notify`** (summary + PR comment); `cleanup-preview` on close |
 | `deploy-manual.yml` | **`workflow_dispatch` only** | **1. `deploy`** (sync `$HOME/secretshare`, `docker-compose.home.yml`, readiness) → **2. `verify`** (provision users + `run_smoke_suite.sh`) |
 
@@ -19,7 +19,7 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 - **`pip-audit`**: Scans `api/requirements.txt` against PyPI/OSV vulnerability databases.
 - **`web-audit`**: Scans frontend dependencies in `web/bun.lock` (`bun audit`).
 
-### Stage 2: Unit, Security, TLS & Docker Build (`needs` on Stage 1)
+### Stage 2: Unit, Security & TLS Tests (`needs` on Stage 1)
 - **`api-tests`** (`needs: [api-lint]`):
   - Service containers: `postgres:16` and `redis:7`.
   - Runs `alembic upgrade head` and `pytest -q --strict-markers` across all API, security, and TLS tests (`tests/test_tls.py` is now included here rather than in a separate workflow).
@@ -27,10 +27,8 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
   - Publishes JUnit XML (`test-results/junit.xml`), Cobertura coverage XML (`test-results/coverage.xml`), and `$GITHUB_STEP_SUMMARY` via `.github/scripts/report_summary.py`.
 - **`web-tests`** (`needs: [web-typecheck]`):
   - Runs crypto unit tests (`tests/unit/crypto.test.mjs`), builds the production Next.js app, and runs CSP tests (`tests/security/csp.test.mjs`) against the standalone server. Uploads `web-test-results`.
-- **`docker-build`** (`needs: [api-lint, web-typecheck]`):
-  - Verifies `api/Dockerfile` and `web/Dockerfile` build cleanly via `.github/scripts/docker_stack.sh build`.
 
-### Stage 3: Full-Stack Integration (`needs: [api-tests, web-tests, docker-build]`)
+### Stage 3: Full-Stack Integration (`needs: [api-tests, web-tests]`)
 - **`oauth-integration`**:
   - Uses `.github/scripts/docker_stack.sh` (`ci-env`, `up`, `logs`, `down`) to manage the `docker-compose.yml` stack (`db`, `keycloak`, `web`, `api`).
   - Provisions `testuser` via `scripts/provision-keycloak-user.sh --no-otp`.
@@ -86,6 +84,5 @@ Targets `main` (requires repository admin activation in GitHub Settings):
   - `Frontend dependency audit (bun audit)`
   - `Run API & TLS tests`
   - `Run web tests`
-  - `Build Docker images`
   - `Run OAuth live integration tests`
 - Evidence and reproduction documented in `docs/security/evidence/branch-protection-rules.md`.

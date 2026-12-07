@@ -27,7 +27,6 @@ To prevent broken builds, test regressions, and unreviewed code from entering pr
      - `Frontend dependency audit (bun audit)`
      - `Run API & TLS tests`
      - `Run web tests`
-     - `Build Docker images`
      - `Run OAuth live integration tests`
    - **Require branches to be up to date before merging** (strict linear integration).
 3. **Do not allow bypassing the above settings:**
@@ -59,5 +58,4 @@ All PRs targeting `main` must show green status indicators on all required jobs 
 - `CI / Frontend dependency audit (bun audit)`
 - `CI / Run API & TLS tests`
 - `CI / Run web tests`
-- `CI / Build Docker images`
 - `CI / Run OAuth live integration tests`
