@@ -4,12 +4,13 @@ set -euo pipefail
 # Manages the Docker Compose stack lifecycle for CI integration jobs.
 # Usage:
 #   docker_stack.sh ci-env   # Writes throwaway .env and exports KC_PWD / TEST_USER_PWD to GITHUB_ENV
-#   docker_stack.sh up       # Starts db, keycloak, web, and api and waits for health
+#   docker_stack.sh up [...] # Starts db, keycloak, web, and api and waits for health (accepts extra flags like --no-build)
 #   docker_stack.sh logs     # Prints logs for all stack services
 #   docker_stack.sh down     # Tears down containers and volumes
 
 CMD="${1:-}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
+COMPOSE_PROJECT="${COMPOSE_PROJECT:-secretshare}"
 
 case "${CMD}" in
   ci-env)
@@ -38,15 +39,16 @@ EOF
     ;;
 
   up)
-    docker compose -f "${COMPOSE_FILE}" up -d --wait db keycloak web api
+    shift
+    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" up -d --wait "$@" db keycloak web api
     ;;
 
   logs)
-    docker compose -f "${COMPOSE_FILE}" logs keycloak db api web
+    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs keycloak db api web
     ;;
 
   down)
-    docker compose -f "${COMPOSE_FILE}" down -v --remove-orphans
+    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" down -v --remove-orphans
     ;;
 
   *)
