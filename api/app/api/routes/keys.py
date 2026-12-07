@@ -67,7 +67,7 @@ async def get_user_public_keys(
     if not keys:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Recipient has no active device keys.",
+            detail="No active device keys found for this recipient.",
         )
 
     return UserPublicKeysResponse(

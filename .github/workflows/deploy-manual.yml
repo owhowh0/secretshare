@@ -132,7 +132,7 @@ jobs:
             export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
             export KEYCLOAK_URL="${KC_BASE}"
             bash .github/scripts/test_web_routing.sh "${BASE_URL}" false </dev/null
-            bash .github/scripts/test_api_docs.sh "${BASE_URL}" </dev/null
+            bash .github/scripts/test_api_docs.sh "${BASE_URL}" false </dev/null
             bash .github/scripts/test_auth_keycloak.sh "${BASE_URL}" "${REPO_DIR}/.token_tmp" </dev/null
             bash .github/scripts/test_secret_lifecycle.sh "${BASE_URL}" "${REPO_DIR}/.token_tmp" </dev/null
             rm -f "${REPO_DIR}/.token_tmp"

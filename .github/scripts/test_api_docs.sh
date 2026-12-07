@@ -3,6 +3,7 @@ set -euo pipefail
 
 BASE_URL="${1:-http://127.0.0.1}"
 BASE_URL="${BASE_URL%/}"
+EXPECT_DOCS="${2:-true}"
 
 echo "=== Testing API Health, Swagger Docs & OpenAPI Schema at ${BASE_URL}/api ==="
 
@@ -29,28 +30,40 @@ echo "$READINESS_RESPONSE" | grep -q '"status":"ready"' || {
 }
 echo "-> /api/health/ready reports ready"
 
-echo "--- Testing /api/docs ---"
-curl -s -k -f -m 5 "${BASE_URL}/api/docs" >/dev/null || {
-  echo "Error: /api/docs failed"
-  curl -v -k -m 5 "${BASE_URL}/api/docs" || true
-  exit 1
-}
-echo "-> /api/docs responded with 200 OK"
+if [ "${EXPECT_DOCS}" = "true" ]; then
+  echo "--- Testing /api/docs ---"
+  curl -s -k -f -m 5 "${BASE_URL}/api/docs" >/dev/null || {
+    echo "Error: /api/docs failed"
+    curl -v -k -m 5 "${BASE_URL}/api/docs" || true
+    exit 1
+  }
+  echo "-> /api/docs responded with 200 OK"
 
-echo "--- Testing /api/openapi.json ---"
-OPENAPI_JSON=$(curl -s -k -f -m 5 "${BASE_URL}/api/openapi.json" || {
-  echo "Error: /api/openapi.json failed to fetch"
-  exit 1
-})
-echo "$OPENAPI_JSON" | grep -q '"/health"' || {
-  echo "Error: /api/openapi.json invalid: missing /health path"
-  echo "$OPENAPI_JSON"
-  exit 1
-}
-echo "$OPENAPI_JSON" | grep -q '"/health/ready"' || {
-  echo "Error: /api/openapi.json invalid: missing /health/ready path"
-  exit 1
-}
-echo "-> /api/openapi.json schema verified"
+  echo "--- Testing /api/openapi.json ---"
+  OPENAPI_JSON=$(curl -s -k -f -m 5 "${BASE_URL}/api/openapi.json" || {
+    echo "Error: /api/openapi.json failed to fetch"
+    exit 1
+  })
+  echo "$OPENAPI_JSON" | grep -q '"/health"' || {
+    echo "Error: /api/openapi.json invalid: missing /health path"
+    echo "$OPENAPI_JSON"
+    exit 1
+  }
+  echo "$OPENAPI_JSON" | grep -q '"/health/ready"' || {
+    echo "Error: /api/openapi.json invalid: missing /health/ready path"
+    exit 1
+  }
+  echo "-> /api/openapi.json schema verified"
+else
+  echo "--- Verifying Swagger UI & OpenAPI schema are disabled in production ---"
+  for doc_path in /api/docs /api/redoc /api/openapi.json; do
+    DOC_CODE=$(curl -s -k -o /dev/null -w "%{http_code}" -m 5 "${BASE_URL}${doc_path}" || echo "CURL_ERR")
+    [ "${DOC_CODE}" = "404" ] || {
+      echo "Error: Expected 404 for ${doc_path} in production, got ${DOC_CODE}"
+      exit 1
+    }
+  done
+  echo "-> /api/docs, /api/redoc, /api/openapi.json all return 404"
+fi
 
 echo "=== All API documentation and health tests passed! ==="

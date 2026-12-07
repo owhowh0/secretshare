@@ -25,8 +25,8 @@ Five GitHub Actions workflows live in `.github/workflows/`. Tests, security audi
 - **Reporting & Artifacts:** uploads JUnit XML and Cobertura coverage XML as actions artifacts and appends pass/fail/coverage summary table to `$GITHUB_STEP_SUMMARY`.
 
 ### Job `oauth-integration` (Run OAuth live integration tests)
-- Generates a throwaway `.env` and runs `docker compose up -d --wait db keycloak traefik web api` (the local `docker-compose.yml`).
-- Runs `test_web_routing.sh`, `test_api_docs.sh`, and a realm check against `http://localhost:80`.
+- Generates a throwaway `.env` and runs `docker compose up -d --wait db keycloak web api` (the local `docker-compose.yml`).
+- Runs `test_web_routing.sh`, `test_api_docs.sh` (verifying `/api/docs` returns `404` in production), and a realm check against `http://localhost:80`.
 - Runs `pytest -m integration tests/test_oauth_integration.py` with JUnit and coverage collection.
 - Publishes OAuth test summary to `$GITHUB_STEP_SUMMARY` and uploads artifacts.
 
@@ -73,7 +73,7 @@ All scripts take the base URL and use `curl -k`.
 | :--- | :--- |
 | `wait_services_ready.sh` | Polls `/`, `/api/health/ready` and `/keycloak/realms/secretshare` until all return 200. Dumps diagnostics on timeout. |
 | `test_web_routing.sh` | HTML and Next.js asset delivery |
-| `test_api_docs.sh` | `/api/health`, `/api/health/ready`, `/api/docs`, `/api/openapi.json` |
+| `test_api_docs.sh` | `/api/health`, `/api/health/ready`, `/api/docs` & `/api/openapi.json` (`200` in dev/preview, `404` when `EXPECT_DOCS=false` in production) |
 | `test_auth_keycloak.sh` | NextAuth providers, OIDC discovery, password grant via `secretshare-test` (the token is saved for the next script), `/api/me`, 401 without a token, 401 with a bad token |
 | `test_secret_lifecycle.sh` | (1) Recipient lifecycle: create for `testuser` → reveal 200 → second reveal 404. (2) **Denied reveals don't burn:** a secret addressed to `someone-else-e2e` gets 403 twice as `testuser`, `POST /api/secrets/exists` still says `true`, an unauthenticated reveal gets 401/403, and the secret still exists. (3) TTL: 3600 → 201 with `expires_at`; 10 and 86401 → 422. |
 

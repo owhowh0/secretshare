@@ -2,7 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from app.main import app
+from app.core.config import Settings
+from app.main import app, create_app
 from httpx import ASGITransport, AsyncClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.exc import SQLAlchemyError
@@ -275,3 +276,21 @@ class TestSecurityHeaders:
         assert "https://cdn.jsdelivr.net" in csp
         assert "'unsafe-inline'" in csp
         assert "frame-ancestors 'none'" in csp
+
+    async def test_production_disables_docs_and_openapi(self):
+        prod_settings = Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql+asyncpg://u:p@db:5432/db",
+            keycloak_url="http://keycloak:8080/keycloak",
+            keycloak_realm="secretshare",
+            keycloak_client_id="secretshare-api",
+            keycloak_issuer="http://localhost/keycloak/realms/secretshare",
+        )
+        prod_app = create_app(prod_settings)
+        async with AsyncClient(
+            transport=ASGITransport(app=prod_app), base_url="http://test"
+        ) as ac:
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                r = await ac.get(path)
+                assert r.status_code == 404, f"{path} returned {r.status_code} in production"

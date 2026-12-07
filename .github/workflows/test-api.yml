@@ -159,7 +159,7 @@ jobs:
       - name: Verify path-based routing & health
         run: |
           bash .github/scripts/test_web_routing.sh "http://localhost:80" false
-          bash .github/scripts/test_api_docs.sh "http://localhost:80"
+          bash .github/scripts/test_api_docs.sh "http://localhost:80" false
           curl -s -f http://localhost:80/keycloak/realms/secretshare | grep -q '"realm":"secretshare"'
           echo "=== All path routing checks passed! ==="
 
