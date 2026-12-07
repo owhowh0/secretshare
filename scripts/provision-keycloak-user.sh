@@ -74,9 +74,15 @@ if [ "${MODE}" = "interactive" ] && [ "${#POSITIONAL[@]}" -gt 0 ]; then
 fi
 
 DEFAULT_KC_PORT="${KEYCLOAK_HOST_PORT:-${TRAEFIK_WEB_PORT:-80}}"
-KC_URL_DEFAULT="${KEYCLOAK_URL:-http://127.0.0.1:${DEFAULT_KC_PORT}/keycloak}"
-if [[ "${KC_URL_DEFAULT}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then
-  KC_URL_DEFAULT="http://127.0.0.1:${DEFAULT_KC_PORT}/keycloak"
+if [ -n "${_ENV_KEYCLOAK_URL}" ]; then
+  KC_URL_DEFAULT="${_ENV_KEYCLOAK_URL}"
+elif [ -n "${PR_HOSTNAME:-}" ]; then
+  KC_URL_DEFAULT="https://${PR_HOSTNAME}/keycloak"
+else
+  KC_URL_DEFAULT="${KEYCLOAK_URL:-http://127.0.0.1:${DEFAULT_KC_PORT}/keycloak}"
+  if [[ "${KC_URL_DEFAULT}" =~ ://keycloak(:[0-9]+)?(/|$) ]]; then
+    KC_URL_DEFAULT="http://127.0.0.1:${DEFAULT_KC_PORT}/keycloak"
+  fi
 fi
 KC_REALM_DEFAULT="${KEYCLOAK_REALM:-secretshare}"
 KC_ADMIN_DEFAULT="${KEYCLOAK_ADMIN:-admin}"
@@ -130,6 +136,7 @@ import os
 import secrets
 import ssl
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -154,9 +161,14 @@ def api(method: str, path: str, data=None, headers=None):
     elif isinstance(data, str):
         body = data.encode()
     req = urllib.request.Request(f"{kc_url}{path}", data=body, headers=hdrs, method=method)
-    with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
-        raw = resp.read().decode()
-        return resp.status, json.loads(raw) if raw else None
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+            raw = resp.read().decode()
+            return resp.status, json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode(errors="replace")
+        print(f"Keycloak error {exc.code} on {method} {kc_url}{path}: {err_body}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 token_body = urllib.parse.urlencode(

@@ -68,8 +68,9 @@ export const config = {
   matcher: [
     '/',
     {
-      // favicon.ico is not excluded so error responses also receive a CSP.
-      source: '/((?!_next/static|_next/image).*)',
+      // favicon.ico is not excluded so error responses also receive a CSP;
+      // /keycloak sets its own CSP and framing headers.
+      source: '/((?!_next/static|_next/image|keycloak(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

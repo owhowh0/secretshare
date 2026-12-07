@@ -1,4 +1,4 @@
-import NextAuth from "next-auth"
+import NextAuth, { customFetch } from "next-auth"
 import Keycloak from "next-auth/providers/keycloak"
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
@@ -15,6 +15,11 @@ if (
   parsedIssuer.port = ""
 }
 const keycloakIssuer = parsedIssuer.toString().replace(/\/+$/, "")
+const internalKeycloakUrl = (process.env.INTERNAL_KEYCLOAK_URL ?? "").replace(/\/+$/, "")
+const keycloakPath = process.env.KEYCLOAK_PATH ?? "/keycloak"
+const externalBase = keycloakIssuer.includes(keycloakPath)
+  ? keycloakIssuer.slice(0, keycloakIssuer.indexOf(keycloakPath))
+  : ""
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   basePath: authBasePath,
@@ -30,6 +35,27 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         process.env.KEYCLOAK_CLIENT_SECRET ??
         "",
       issuer: keycloakIssuer,
+      async [customFetch](...args) {
+        const [input, init] = args
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        if (internalKeycloakUrl && externalBase && url.startsWith(externalBase)) {
+          const targetUrl = `${internalKeycloakUrl}${url.slice(externalBase.length)}`
+          const ext = new URL(externalBase)
+          const headers = new Headers(
+            input instanceof Request ? input.headers : init?.headers,
+          )
+          headers.set("x-forwarded-host", ext.host)
+          headers.set("x-forwarded-proto", ext.protocol.replace(":", ""))
+          if (ext.port) headers.set("x-forwarded-port", ext.port)
+          return fetch(targetUrl, { ...init, headers })
+        }
+        return fetch(...args)
+      },
     }),
   ],
   callbacks: {

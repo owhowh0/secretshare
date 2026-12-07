@@ -121,7 +121,6 @@ jobs:
 
       - name: Prepare environment
         run: |
-          docker network create traefik-net || true
           POSTGRES_PWD=$(openssl rand -hex 16)
           KC_PWD=$(openssl rand -hex 16)
           AUTH_SEC=$(openssl rand -hex 32)
@@ -143,7 +142,7 @@ jobs:
 
       - name: Start Docker services
         run: |
-          docker compose up -d --wait db keycloak traefik web api
+          docker compose up -d --wait db keycloak web api
 
       - name: Provision automated OAuth test user
         env:
