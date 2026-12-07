@@ -84,40 +84,8 @@ jobs:
 
             python3 "${REPO_DIR}/scripts/add-keycloak-redirect.py" "${REPO_DIR}/keycloak/realm-export.json" "${PUBLIC_HOST}" </dev/null
 
-            printf '%s\n' \
-              'services:' \
-              '  web:' \
-              '    environment:' \
-              '      - INTERNAL_API_URL=http://api:8000' \
-              '      - INTERNAL_KEYCLOAK_URL=http://keycloak:8080' \
-              "      - AUTH_URL=${PUBLIC_URL}/api/auth" \
-              "      - AUTH_KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
-              "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
-              '' \
-              '  api:' \
-              '    environment:' \
-              "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}" \
-              "      - ALLOWED_ORIGINS=[\"${PUBLIC_URL}\"]" \
-              '' \
-              '  keycloak:' \
-              '    ports:' \
-              "      - \"127.0.0.1:${KC_PORT}:8080\"" \
-              '    environment:' \
-              '      - KC_PROXY_HEADERS=xforwarded' \
-              '      - KC_HOSTNAME_STRICT=false' \
-              '      - KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true' \
-              "      - KC_HOSTNAME=${PUBLIC_URL}/keycloak" \
-              "      - KC_HOSTNAME_ADMIN=${PUBLIC_URL}/keycloak" \
-              > "${REPO_DIR}/docker-compose.home.yml"
-
-            echo "=== Deploying persistent ${PROJECT} stack (no Traefik) on 127.0.0.1:${WEB_PORT} (web) & :${KC_PORT} (keycloak) ==="
-            WEB_BIND_ADDRESS=127.0.0.1 docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.home.yml up -d --build --wait --remove-orphans </dev/null
-
-            PG_USER=$(grep '^POSTGRES_USER=' .env | cut -d= -f2- || echo "secretshare")
-            KC_DB=$(grep '^KEYCLOAK_DB=' .env | cut -d= -f2- || echo "keycloak")
-            bash "${REPO_DIR}/.github/scripts/sync_keycloak_redirect.sh" \
-              "${PROJECT}" "docker-compose.yml,docker-compose.home.yml" "${PG_USER}" "${KC_DB}" \
-              "${PUBLIC_URL}/api/auth/callback/keycloak"
+            bash "${REPO_DIR}/.github/scripts/docker_manual.sh" \
+              up "${REPO_DIR}" "${PROJECT}" "${WEB_PORT}" "${KC_PORT}" "${PUBLIC_URL}" "${KEYCLOAK_REALM:-secretshare}"
 
             BASE_URL="http://127.0.0.1:${WEB_PORT}"
             KC_BASE="http://127.0.0.1:${KC_PORT}/keycloak"

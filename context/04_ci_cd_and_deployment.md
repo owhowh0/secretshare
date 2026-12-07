@@ -61,6 +61,8 @@ Triggered via `workflow_dispatch` with optional `ref` and `seed_mock_users`:
 | Script | Purpose |
 | :--- | :--- |
 | `docker_stack.sh` | CI Docker Compose lifecycle (`ci-env`, `up`, `logs`, `down`) |
+| `docker_preview.sh` | Preview Docker Compose + Tailscale Serve lifecycle (`up`, `down`) |
+| `docker_manual.sh` | Manual persistent Docker Compose override & launch (`up`) |
 | `sync_keycloak_redirect.sh` | Idempotently registers exact callback URI in Keycloak's Postgres DB and drops `*` wildcard |
 | `run_smoke_suite.sh` | Runs the 4 smoke checks below in sequence and cleans up `.token_tmp` |
 | `wait_services_ready.sh` | Polls `/`, `/api/health/ready` and `/keycloak/realms/secretshare` until all return 200 |
