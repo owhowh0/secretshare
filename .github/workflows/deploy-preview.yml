@@ -9,16 +9,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy-preview:
-    name: Deploy Ephemeral Preview
+  # ===========================================================================
+  # Stage 1: Build & Deploy Ephemeral Preview Stack
+  # ===========================================================================
+  deploy:
+    name: Deploy Preview Stack
     if: |
       github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
+    outputs:
+      preview_url: ${{ steps.deploy.outputs.preview_url }}
+      pr_hostname: ${{ steps.deploy.outputs.pr_hostname }}
 
     steps:
       - name: Connect to Tailscale
@@ -48,9 +51,8 @@ jobs:
           echo "pr_hostname=${PR_HOSTNAME}" >> "$GITHUB_OUTPUT"
 
           # The remote script arrives on stdin. Anything in it that reads stdin
-          # (e.g. docker compose exec) swallows the rest of the script, and the
-          # step used to end green without ever running the smoke tests. Fail
-          # unless the script's final line was actually printed.
+          # (e.g. docker compose exec) swallows the rest of the script. Keep </dev/null
+          # on interactive commands and fail unless the final line is printed.
           set -o pipefail
           tailscale ssh root@staging-server "PR_HOSTNAME='${PR_HOSTNAME}' TS_AUTHKEY='${TS_AUTHKEY}' bash -s" << 'EOF' | tee deploy.log
             set -euxo pipefail
@@ -64,17 +66,17 @@ jobs:
             if [ ! -d "${REPO_DIR}/.git" ]; then
               echo "=== Initializing repository in ${REPO_DIR} ==="
               rm -rf "${REPO_DIR}"
-              git clone "https://github.com/${{ github.repository }}.git" "${REPO_DIR}"
+              git clone "https://github.com/${{ github.repository }}.git" "${REPO_DIR}" </dev/null
             fi
 
             echo "=== Syncing PR branch to worktree ==="
             if [ -d "${WORKTREE_DIR}" ]; then
               cd "${WORKTREE_DIR}"
-              git fetch origin "pull/${PR_NUM}/head"
+              git fetch origin "pull/${PR_NUM}/head" </dev/null
               git reset --hard FETCH_HEAD
             else
               cd "${REPO_DIR}"
-              git fetch origin "pull/${PR_NUM}/head"
+              git fetch origin "pull/${PR_NUM}/head" </dev/null
               git worktree add -f --detach "${WORKTREE_DIR}" FETCH_HEAD
             fi
 
@@ -91,7 +93,6 @@ jobs:
             AUTH_SEC="${AUTH_SEC:-$(openssl rand -hex 32)}"
             TEST_USER_PWD="${TEST_USER_PWD:-$(openssl rand -hex 24)}"
 
-            # Resolve TS_AUTHKEY: prefer environment secret, fallback to host master .env
             set +x
             if [ -n "${TS_AUTHKEY:-}" ]; then
               AUTH_KEY="${TS_AUTHKEY}"
@@ -112,7 +113,6 @@ jobs:
               "${PR_NUM}" "${PR_SECRET}" "${KC_SECRET}" "${AUTH_SEC}" "${AUTH_KEY}" "${PR_HOSTNAME}" "${TEST_USER_PWD}" > .env
             set -x
 
-            # Ensure Tailscale serve configuration is customized for this PR hostname
             mkdir -p "${WORKTREE_DIR}/tailscale"
             if [ -f "${WORKTREE_DIR}/tailscale/serve.json" ]; then
               sed -i "s/\\\${TS_CERT_DOMAIN}/${PR_HOSTNAME}/g" "${WORKTREE_DIR}/tailscale/serve.json"
@@ -120,7 +120,6 @@ jobs:
               printf '{\n  "TCP": {\n    "443": { "HTTPS": true },\n    "80": { "HTTP": true }\n  },\n  "Web": {\n    "%s:443": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://web:3000"\n        }\n      }\n    },\n    "%s:80": {\n      "Handlers": {\n        "/": {\n          "Proxy": "http://web:3000"\n        }\n      }\n    }\n  }\n}\n' "${PR_HOSTNAME}" "${PR_HOSTNAME}" > "${WORKTREE_DIR}/tailscale/serve.json"
             fi
 
-            # Add exact PR callback URI and web origin to realm-export.json (no wildcards)
             if [ -f "${WORKTREE_DIR}/keycloak/realm-export.json" ]; then
               python3 "${WORKTREE_DIR}/scripts/add-keycloak-redirect.py" "${WORKTREE_DIR}/keycloak/realm-export.json" "${PR_HOSTNAME}" </dev/null
             fi
@@ -132,11 +131,9 @@ jobs:
               docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml up -d --build --remove-orphans
             fi
 
-            # Ensure exact PR redirect URI is registered even if realm import was skipped due to existing DB
-            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null db psql -U secretshare -d "keycloak_pr_${PR_NUM}" -c \
-              "INSERT INTO redirect_uris (client_id, value) SELECT id, 'https://${PR_HOSTNAME}/api/auth/callback/keycloak' FROM client WHERE client_id='secretshare-api' AND NOT EXISTS (SELECT 1 FROM redirect_uris WHERE client_id=client.id AND value='https://${PR_HOSTNAME}/api/auth/callback/keycloak');" 2>/dev/null || true
-            docker compose -p "pr-${PR_NUM}" -f docker-compose.preview.yml exec -T </dev/null db psql -U secretshare -d "keycloak_pr_${PR_NUM}" -c \
-              "DELETE FROM redirect_uris WHERE client_id IN (SELECT id FROM client WHERE client_id='secretshare-api') AND value='*';" 2>/dev/null || true
+            bash "${WORKTREE_DIR}/.github/scripts/sync_keycloak_redirect.sh" \
+              "pr-${PR_NUM}" "docker-compose.preview.yml" "secretshare" "keycloak_pr_${PR_NUM}" \
+              "https://${PR_HOSTNAME}/api/auth/callback/keycloak"
 
             echo "=== Waiting for Tailscale container to authenticate ==="
             PR_IP=""
@@ -162,40 +159,84 @@ jobs:
               echo "-> Added ${PR_IP} ${PR_HOSTNAME} to /etc/hosts for local runner resolution"
             fi
 
-            echo "=== Verifying preview deployment health & routing at ${PREVIEW_URL} ==="
+            echo "=== Verifying preview deployment readiness at ${PREVIEW_URL} ==="
             bash "${WORKTREE_DIR}/.github/scripts/wait_services_ready.sh" "${PREVIEW_URL}" "pr-${PR_NUM}" "docker-compose.preview.yml"
 
-            echo "=== Provisioning automated preview test user ==="
-            set +x
-            KEYCLOAK_URL="${PREVIEW_URL}/keycloak" \
-            KEYCLOAK_ADMIN="admin" \
-            KEYCLOAK_ADMIN_PASSWORD="${KC_SECRET}" \
-            TEST_USER_USERNAME="testuser" \
-            TEST_USER_PASSWORD="${TEST_USER_PWD}" \
-            bash "${WORKTREE_DIR}/scripts/provision-keycloak-user.sh" --no-otp
-
-            echo "=== Running Preview E2E Test Suite ==="
-            export TEST_USER_PASSWORD="${TEST_USER_PWD}"
-            export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
-            set -x
-            bash "${WORKTREE_DIR}/.github/scripts/test_web_routing.sh" "${PREVIEW_URL}" false
-            bash "${WORKTREE_DIR}/.github/scripts/test_api_docs.sh" "${PREVIEW_URL}"
-            bash "${WORKTREE_DIR}/.github/scripts/test_auth_keycloak.sh" "${PREVIEW_URL}" "${WORKTREE_DIR}/.token_tmp"
-            bash "${WORKTREE_DIR}/.github/scripts/test_secret_lifecycle.sh" "${PREVIEW_URL}" "${WORKTREE_DIR}/.token_tmp"
-            rm -f "${WORKTREE_DIR}/.token_tmp"
-
-            echo "=== Preview deployment and all verification tests passed successfully! ==="
+            echo "=== Preview deployment ready! ==="
           EOF
-          grep -q "all verification tests passed successfully" deploy.log || {
-            echo "::error::Preview script ended before the smoke tests completed"
+          grep -q "Preview deployment ready!" deploy.log || {
+            echo "::error::Preview deploy script exited before readiness check completed"
             exit 1
           }
 
-      - name: Publish Preview Summary to Pipeline
-        if: success()
+  # ===========================================================================
+  # Stage 2: Provision Test User & Run E2E Smoke Suite
+  # ===========================================================================
+  verify:
+    name: Verify Preview E2E Smoke Suite
+    needs: [deploy]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Provision OAuth User & Run Smoke Suite
         env:
-          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
-          PR_HOSTNAME: ${{ steps.deploy.outputs.pr_hostname }}
+          PR_NUM: ${{ github.event.number }}
+          PREVIEW_URL: ${{ needs.deploy.outputs.preview_url }}
+        run: |
+          set -o pipefail
+          tailscale ssh root@staging-server "PR_NUM='${PR_NUM}' PREVIEW_URL='${PREVIEW_URL}' bash -s" << 'EOF' | tee verify.log
+            set -euo pipefail
+            WORKTREE_DIR="/opt/secretshare/worktrees/pr-${PR_NUM}"
+            cd "${WORKTREE_DIR}"
+
+            set -a
+            . "${WORKTREE_DIR}/.env"
+            set +a
+
+            echo "=== Provisioning automated preview test user ==="
+            KEYCLOAK_URL="${PREVIEW_URL}/keycloak" \
+            KEYCLOAK_ADMIN="admin" \
+            KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD}" \
+            TEST_USER_USERNAME="testuser" \
+            TEST_USER_PASSWORD="${TEST_USER_PASSWORD}" \
+            bash "${WORKTREE_DIR}/scripts/provision-keycloak-user.sh" --no-otp </dev/null
+
+            echo "=== Running Preview E2E Smoke Suite ==="
+            export TEST_USER_PASSWORD
+            export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
+            bash "${WORKTREE_DIR}/.github/scripts/run_smoke_suite.sh" "${PREVIEW_URL}" false "${WORKTREE_DIR}/.token_tmp"
+
+            echo "=== Preview verification tests passed successfully! ==="
+          EOF
+          grep -q "all verification tests passed successfully" verify.log || \
+          grep -q "Preview verification tests passed successfully!" verify.log || {
+            echo "::error::Preview verification script ended before smoke tests completed"
+            exit 1
+          }
+
+  # ===========================================================================
+  # Stage 3: Publish Summary & Comment PR
+  # ===========================================================================
+  notify:
+    name: Publish Preview Links
+    needs: [deploy, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Publish Preview Summary to Pipeline
+        env:
+          PREVIEW_URL: ${{ needs.deploy.outputs.preview_url }}
+          PR_HOSTNAME: ${{ needs.deploy.outputs.pr_hostname }}
         run: |
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
           # 🚀 Ephemeral Preview Deployed
@@ -220,7 +261,7 @@ jobs:
       - name: Comment Preview URL on PR
         uses: actions/github-script@v7
         env:
-          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          PREVIEW_URL: ${{ needs.deploy.outputs.preview_url }}
         with:
           script: |
             const prNumber = context.issue.number;
@@ -266,6 +307,9 @@ jobs:
               });
             }
 
+  # ===========================================================================
+  # Teardown (on PR Close)
+  # ===========================================================================
   cleanup-preview:
     name: Teardown Preview Stack
     if: github.event.action == 'closed'
