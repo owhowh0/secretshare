@@ -211,7 +211,7 @@ jobs:
             echo "=== Running Preview E2E Smoke Suite ==="
             export TEST_USER_PASSWORD
             export KEYCLOAK_TOKEN_CLIENT_ID="secretshare-test"
-            bash "${WORKTREE_DIR}/.github/scripts/run_smoke_suite.sh" "${PREVIEW_URL}" false "${WORKTREE_DIR}/.token_tmp"
+            bash "${WORKTREE_DIR}/.github/scripts/run_smoke_suite.sh" "${PREVIEW_URL}" true "${WORKTREE_DIR}/.token_tmp"
 
             echo "=== Preview verification tests passed successfully! ==="
           EOF

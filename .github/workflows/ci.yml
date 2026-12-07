@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
 
 permissions:
@@ -288,6 +290,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Prepare environment
+        run: bash .github/scripts/docker_stack.sh ci-env
 
       - name: Build API and Web images
         run: bash .github/scripts/docker_stack.sh build
