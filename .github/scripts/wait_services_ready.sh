@@ -32,8 +32,6 @@ if [ "$READY" -ne 1 ]; then
   curl -v -m 10 "${BASE_URL}/api/health/ready" || true
   echo "=== Diagnostic curl to Keycloak: ==="
   curl -v -m 10 "${BASE_URL}/keycloak/realms/secretshare" || true
-  echo "=== Active Traefik Routers: ==="
-  curl -s http://127.0.0.1:8080/api/http/routers || true
   if [ -n "${COMPOSE_PROJECT}" ]; then
     echo "=== Container Status: ==="
     docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" ps -a || true
@@ -41,8 +39,10 @@ if [ "$READY" -ne 1 ]; then
     docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 100 web || true
     echo "=== API CONTAINER LOGS (last 100 lines): ==="
     docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 100 api || true
+    echo "=== KEYCLOAK CONTAINER LOGS (last 50 lines): ==="
+    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 50 keycloak || true
+    echo "=== TAILSCALE CONTAINER LOGS (last 50 lines): ==="
+    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 50 tailscale || true
   fi
-  echo "=== TRAEFIK LOGS (last 50 lines): ==="
-  docker logs --tail 50 traefik || true
   exit 1
 fi

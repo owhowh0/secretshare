@@ -98,16 +98,23 @@ class TestPreviewSubpathResolutionEdgeCases:
         assert match is None
 
     def test_docker_compose_preview_subdomain_routing(self):
-        """Ensures docker-compose.preview.yml configures Traefik with subdomain host routing and tailscale."""
+        """Ensures docker-compose.preview.yml routes preview traffic via Tailscale directly to web."""
         assert DOCKER_COMPOSE_PREVIEW.is_file()
         content = DOCKER_COMPOSE_PREVIEW.read_text(encoding="utf-8")
         data = yaml.safe_load(content)
+        services = data.get("services", {})
 
-        web_labels = data.get("services", {}).get("web", {}).get("labels", [])
-        labels_text = "\n".join(web_labels)
+        assert "traefik-net" not in data.get("networks", {})
+        assert "tailscale" in services, "docker-compose.preview.yml must define tailscale service"
+        assert services["tailscale"].get("hostname") == "pr-${PR_NUMBER:-1}"
+        assert "./tailscale/serve.json:/config/serve.json:ro" in services["tailscale"].get("volumes", [])
 
-        # The host may carry a fallback, e.g. ${PR_HOSTNAME:-pr-N.staging-server}.
-        assert "Host(`${PR_HOSTNAME" in labels_text, (
-            "docker-compose.preview.yml must define Host router for PR_HOSTNAME subdomain"
-        )
-        assert "tailscale" in data.get("services", {}), "docker-compose.preview.yml must define tailscale service"
+        web_env = services.get("web", {}).get("environment", [])
+        web_env_text = "\n".join(web_env)
+        assert "INTERNAL_API_URL=http://api:8000" in web_env_text
+        assert "INTERNAL_KEYCLOAK_URL=http://keycloak:8080" in web_env_text
+        assert "${PR_HOSTNAME" in web_env_text
+
+        serve_cfg = (REPO_ROOT / "tailscale" / "serve.json").read_text(encoding="utf-8")
+        assert "http://web:3000" in serve_cfg
+        assert "traefik" not in serve_cfg

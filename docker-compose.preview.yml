@@ -39,6 +39,8 @@ services:
     environment:
       - NEXT_PUBLIC_BASE_PATH=
       - NEXT_PUBLIC_API_BASE=/api
+      - INTERNAL_API_URL=http://api:8000
+      - INTERNAL_KEYCLOAK_URL=http://keycloak:8080
       - AUTH_SECRET=${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       - AUTH_TRUST_HOST=true
       - AUTH_URL=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/api/auth
@@ -47,35 +49,13 @@ services:
       - AUTH_KEYCLOAK_ISSUER=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
       - KEYCLOAK_ISSUER=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
       - KEYCLOAK_CLIENT_ID=secretshare-api
-    extra_hosts:
-      - "staging-server:host-gateway"
     deploy:
       resources:
         limits:
           cpus: "0.50"
           memory: 256M
-    labels:
-      - "traefik.enable=true"
-      # Main web router on PR subdomain
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web.rule=Host(`${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}`) || Host(`pr-${PR_NUMBER:-1}.staging-server`)"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web.entrypoints=web"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web.priority=10"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web.middlewares=pr-${PR_NUMBER:-1}-proto-header"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web.service=pr-${PR_NUMBER:-1}-web"
-
-      # NextAuth router: route /api/auth to web instead of api (priority 150 > api 100)
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web-auth.rule=(Host(`${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}`) || Host(`pr-${PR_NUMBER:-1}.staging-server`)) && PathPrefix(`/api/auth`)"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web-auth.entrypoints=web"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web-auth.priority=150"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web-auth.middlewares=pr-${PR_NUMBER:-1}-proto-header"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-web-auth.service=pr-${PR_NUMBER:-1}-web"
-
-      - "traefik.http.middlewares.pr-${PR_NUMBER:-1}-proto-header.headers.customrequestheaders.X-Forwarded-Proto=https"
-      - "traefik.http.middlewares.pr-${PR_NUMBER:-1}-proto-header.headers.customrequestheaders.X-Forwarded-Port=443"
-      - "traefik.http.services.pr-${PR_NUMBER:-1}-web.loadbalancer.server.port=3000"
     networks:
       - default
-      - traefik-net
 
   api:
     build:
@@ -95,8 +75,8 @@ services:
       - KEYCLOAK_ISSUER=${KEYCLOAK_ISSUER:-https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}}
       - API_ROOT_PATH=/api
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      # Traefik (and any proxy in front of it) sits on a private Docker
-      # network; its X-Forwarded-For carries the real client for rate limits
+      # Tailscale sidecar and Next.js web proxy sit on the private Docker
+      # network; their X-Forwarded-For carries the real client for rate limits
       # and audit. Only private ranges: a public peer is never believed.
       - TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     deploy:
@@ -113,17 +93,8 @@ services:
         condition: service_completed_successfully
     volumes:
       - tls-certs:/certs:ro
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-api.rule=(Host(`${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}`) || Host(`pr-${PR_NUMBER:-1}.staging-server`)) && PathPrefix(`/api`)"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-api.entrypoints=web"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-api.priority=100"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-api.middlewares=pr-${PR_NUMBER:-1}-proto-header,pr-${PR_NUMBER:-1}-api-strip"
-      - "traefik.http.middlewares.pr-${PR_NUMBER:-1}-api-strip.stripprefix.prefixes=/api"
-      - "traefik.http.services.pr-${PR_NUMBER:-1}-api.loadbalancer.server.port=8000"
     networks:
       - default
-      - traefik-net
 
   db:
     image: postgres:16-alpine
@@ -237,9 +208,8 @@ services:
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_RELATIVE_PATH: ${KEYCLOAK_PATH:-/keycloak}
       KC_PROXY_HEADERS: "xforwarded"
-      KC_HOSTNAME_PORT: "443"
-      KC_HOSTNAME_URL: "https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak"
-      KC_HOSTNAME_ADMIN_URL: "https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HOSTNAME: "https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}${KEYCLOAK_PATH:-/keycloak}"
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://${DB_HOST:-db}:5432/${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}?ssl=true&sslmode=require
       KC_DB_USERNAME: ${POSTGRES_USER:-secretshare}
@@ -257,20 +227,14 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-keycloak.rule=(Host(`${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}`) || Host(`pr-${PR_NUMBER:-1}.staging-server`)) && PathPrefix(`${KEYCLOAK_PATH:-/keycloak}`)"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-keycloak.entrypoints=web"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-keycloak.priority=200"
-      - "traefik.http.routers.pr-${PR_NUMBER:-1}-keycloak.middlewares=pr-${PR_NUMBER:-1}-proto-header"
-      - "traefik.http.services.pr-${PR_NUMBER:-1}-keycloak.loadbalancer.server.port=8080"
     networks:
       - default
-      - traefik-net
 
   tailscale:
     image: tailscale/tailscale:latest
     hostname: pr-${PR_NUMBER:-1}
+    depends_on:
+      - web
     environment:
       - TS_AUTHKEY=${TS_AUTHKEY:-}
       - TS_EXTRA_ARGS=--advertise-tags=tag:server
@@ -287,7 +251,6 @@ services:
       - NET_RAW
     networks:
       - default
-      - traefik-net
 
 volumes:
   pr-pgdata:
@@ -296,6 +259,3 @@ volumes:
 
 networks:
   default:
-  traefik-net:
-    name: traefik-net
-    external: true
