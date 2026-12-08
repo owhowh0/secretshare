@@ -4,13 +4,14 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 
 | Workflow | Trigger | Stages |
 | :--- | :--- | :--- |
-| `ci.yml` | All pushes & pull requests (deduplicated per branch; `oauth-integration` runs on PRs only) | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Tests** (`api-tests` [includes TLS], `web-tests`) → **3. Integration** (`oauth-integration`) |
+| `ci.yml` | All pushes (`push`) | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Tests** (`api-tests` [includes TLS], `web-tests`) |
+| `pr-integration.yml` | Pull requests (`opened`, `synchronize`, `reopened`) | Full-stack Docker Compose OAuth live integration tests (`oauth-integration`) |
 | `deploy-preview.yml` | PR opened / synchronize / reopened / closed | **1. `deploy`** (worktree, `.env`, `docker-compose.preview.yml`, Tailscale Serve) → **2. `verify`** (provision user + `run_smoke_suite.sh`) → **3. `notify`** (summary + PR comment); `cleanup-preview` on close |
 | `deploy-manual.yml` | **`workflow_dispatch` only** | **1. `deploy`** (sync `$HOME/secretshare`, `docker-compose.home.yml`, readiness) → **2. `verify`** (provision users + `run_smoke_suite.sh`) |
 
 ---
 
-## 1. `ci.yml` (Unified Multistage CI)
+## 1. `ci.yml` & `pr-integration.yml` (Multistage CI)
 
 ### Stage 1: Lint & Security Scans (Parallel)
 - **`api-lint`**: Python 3.12 + `ruff==0.8.4` (`ruff check app tests`).
@@ -28,9 +29,10 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 - **`web-tests`** (`needs: [web-typecheck]`):
   - Runs crypto unit tests (`tests/unit/crypto.test.mjs`), builds the production Next.js app, and runs CSP tests (`tests/security/csp.test.mjs`) against the standalone server. Uploads `web-test-results`.
 
-### Stage 3: Full-Stack Integration (`needs: [api-tests, web-tests]`)
+### Stage 3: Full-Stack Integration (`pr-integration.yml`, PRs only)
 - **`oauth-integration`**:
-  - Uses `.github/scripts/docker_stack.sh` (`ci-env`, `up`, `logs`, `down`) to manage the `docker-compose.yml` stack (`db`, `keycloak`, `web`, `api`).
+  - Runs on `pull_request` (`opened`, `synchronize`, `reopened`) so it never triggers on branch pushes or merges to `main`, and never duplicates or cancels `ci.yml`.
+  - Uses Buildx GHA caching and `.github/scripts/docker_stack.sh` (`ci-env`, `up --no-build`, `logs`, `down`) to manage the `docker-compose.yml` stack (`db`, `keycloak`, `web`, `api`).
   - Provisions `testuser` via `scripts/provision-keycloak-user.sh --no-otp`.
   - Runs `test_web_routing.sh`, `test_api_docs.sh` (verifying `/api/docs` returns `404` in production), and a realm check against `http://localhost:80`.
   - Runs `pytest -v -m integration tests/test_oauth_integration.py` with JUnit + coverage reporting.

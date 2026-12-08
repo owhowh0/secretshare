@@ -58,4 +58,4 @@ All PRs targeting `main` must show green status indicators on all required jobs 
 - `CI / Frontend dependency audit (bun audit)`
 - `CI / Run API & TLS tests`
 - `CI / Run web tests`
-- `CI / Run OAuth live integration tests`
+- `PR Integration / Run OAuth live integration tests`

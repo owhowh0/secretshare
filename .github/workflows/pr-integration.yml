@@ -1,0 +1,123 @@
+name: PR Integration
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-integration-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  oauth-integration:
+    name: Run OAuth live integration tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements*.txt
+
+      - name: Install dependencies
+        working-directory: api
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Prepare environment
+        run: bash .github/scripts/docker_stack.sh ci-env
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./api
+          load: true
+          tags: secretshare-api:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build Web image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web
+          load: true
+          tags: secretshare-web:latest
+          build-args: |
+            NEXT_PUBLIC_BASE_PATH=
+            NEXT_PUBLIC_API_BASE=/api
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Start Docker services
+        run: bash .github/scripts/docker_stack.sh up --no-build
+
+      - name: Provision automated OAuth test user
+        env:
+          KEYCLOAK_URL: http://localhost:80/keycloak
+          KEYCLOAK_ADMIN: admin
+          KEYCLOAK_ADMIN_PASSWORD: ${{ env.KC_PWD }}
+          KEYCLOAK_REALM: secretshare
+          TEST_USER_USERNAME: testuser
+          TEST_USER_PASSWORD: ${{ env.TEST_USER_PWD }}
+          TEST_USER_EMAIL: test@example.com
+        run: bash scripts/provision-keycloak-user.sh --no-otp
+
+      - name: Verify path-based routing & health
+        run: |
+          bash .github/scripts/test_web_routing.sh "http://localhost:80" false
+          bash .github/scripts/test_api_docs.sh "http://localhost:80" false
+          curl -s -f http://localhost:80/keycloak/realms/secretshare | grep -q '"realm":"secretshare"'
+          echo "=== All path routing checks passed! ==="
+
+      - name: Run OAuth integration tests
+        env:
+          KEYCLOAK_URL: http://localhost:80/keycloak
+          KEYCLOAK_REALM: secretshare
+          KEYCLOAK_CLIENT_ID: secretshare-api
+          KEYCLOAK_TOKEN_CLIENT_ID: secretshare-test
+          TEST_USER_USERNAME: testuser
+          TEST_USER_PASSWORD: ${{ env.TEST_USER_PWD }}
+          TEST_USER_EMAIL: test@example.com
+          API_BASE_URL: http://localhost:80/api
+          REQUIRE_KEYCLOAK: "1"
+        working-directory: api
+        run: |
+          mkdir -p test-results
+          python -m pytest -v -m integration tests/test_oauth_integration.py \
+            --junitxml=test-results/oauth-junit.xml \
+            --cov=app \
+            --cov-report=xml:test-results/oauth-coverage.xml \
+            --cov-report=term
+
+      - name: Publish OAuth Test Summary
+        if: always()
+        working-directory: api
+        run: |
+          python ../.github/scripts/report_summary.py "OAuth Live Integration Tests" test-results/oauth-junit.xml test-results/oauth-coverage.xml >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload OAuth test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oauth-test-results
+          path: api/test-results/
+
+      - name: Output container logs on failure
+        if: failure()
+        run: bash .github/scripts/docker_stack.sh logs
+
+      - name: Tear down services
+        if: always()
+        run: bash .github/scripts/docker_stack.sh down

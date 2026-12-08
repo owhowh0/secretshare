@@ -297,11 +297,12 @@ Use `docker compose logs -f api` to inspect API logs. Each application and Uvico
 
 GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows/), with shared Docker and verification scripts in [`.github/scripts/`](.github/scripts/):
 
-1. **Unified Multistage CI Pipeline** ([`ci.yml`](.github/workflows/ci.yml)):
-   - Runs on all pushes and pull requests across three stages:
+1. **Multistage CI Pipeline** ([`ci.yml`](.github/workflows/ci.yml) + [`pr-integration.yml`](.github/workflows/pr-integration.yml)):
+   - [`ci.yml`](.github/workflows/ci.yml) runs on every `push` across two stages:
      - **Stage 1 (Lint & Security)**: `API Lint (Ruff)`, `Web Typecheck`, `Secret scanning (Gitleaks)`, `Python dependency audit (pip-audit)`, and `Frontend dependency audit (bun audit)`.
      - **Stage 2 (Tests)**: `Run API & TLS tests` (migrations, unit/security/TLS pytest suite with skip-gate, JUnit + coverage artifacts) and `Run web tests` (crypto unit tests, production build, CSP tests).
-     - **Stage 3 (Full-Stack Integration)**: `Run OAuth live integration tests` (`docker_stack.sh up`, Keycloak provisioning, routing/docs smoke checks, live OAuth pytest suite, JUnit + coverage artifacts, teardown).
+   - [`pr-integration.yml`](.github/workflows/pr-integration.yml) runs on pull requests only:
+     - `Run OAuth live integration tests` (cached Docker Compose stack, Keycloak provisioning, routing/docs smoke checks, live OAuth pytest suite, JUnit + coverage artifacts, teardown).
 2. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
    - Multistage (`deploy` → `verify` → `notify`, plus `cleanup-preview` on close).
    - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale (`https://pr-<N>.<domain>/`), runs `.github/scripts/run_smoke_suite.sh`, and comments the preview links on the PR.
@@ -321,7 +322,7 @@ To ensure stability and prevent broken builds or regression on `main`:
   - `Frontend dependency audit (bun audit)` (`ci.yml`)
   - `Run API & TLS tests` (`ci.yml`)
   - `Run web tests` (`ci.yml`)
-  - `Run OAuth live integration tests` (`ci.yml`)
+  - `Run OAuth live integration tests` (`pr-integration.yml`)
 - **Strict Linear History**: Branches must be up to date with `main` before merging.
 - **Audit Evidence**: Detailed policy settings and rejection evidence are documented in [branch-protection-rules.md](docs/security/evidence/branch-protection-rules.md).
 
