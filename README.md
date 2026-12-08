@@ -241,7 +241,7 @@ python -m pip install -r requirements-dev.txt
 
 For a focused check, run `python -m pytest tests/test_api.py -k readiness -q` from `api/`.
 
-For the datastore-backed tests, use dedicated PostgreSQL and Redis test instances. From `api/`, export both test URLs and apply the schema before running the check from the repository root. See the [API workflow](.github/workflows/test-api.yml) for the service setup.
+For the datastore-backed tests, use dedicated PostgreSQL and Redis test instances. From `api/`, export both test URLs and apply the schema before running the check from the repository root. See the [CI workflow](.github/workflows/ci.yml) for the service setup.
 
 ```bash
 export TEST_DATABASE_URL='postgresql+asyncpg://secretshare:<test-password>@127.0.0.1:5432/secretshare'
@@ -295,28 +295,18 @@ Use `docker compose logs -f api` to inspect API logs. Each application and Uvico
 
 ## CI/CD & Deployment Workflows
 
-GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows/):
+GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows/), with shared Docker and verification scripts in [`.github/scripts/`](.github/scripts/):
 
-1. **API & Security Tests** ([`test-api.yml`](.github/workflows/test-api.yml)):
-   - Runs on pull requests and pushes to development branches (`main`, `develop`, `feat/**`).
-   - Executes `ruff check` linting, database migrations, unit & security tests, and live OAuth integration tests.
-   - Publishes JUnit XML test reports, Cobertura coverage XML artifacts, and step summaries to `$GITHUB_STEP_SUMMARY`.
-2. **TLS Verification** ([`test-tls.yml`](.github/workflows/test-tls.yml)):
-   - Verifies certificate generation script, permissions, SSL contexts, and TLS settings.
-   - Generates coverage reports and JUnit artifacts.
-3. **Web Tests** ([`test-web.yml`](.github/workflows/test-web.yml)):
-   - The `Run web tests` check runs on pushes and pull requests. It checks TypeScript, runs the crypto unit tests, and checks CSP against the standalone production build.
-   - Download `web-test-results` from the workflow run for JUnit reports and the production server log.
-4. **Security & Dependency Audit** ([`security.yml`](.github/workflows/security.yml)):
-   - Runs Gitleaks secret scanner on full Git history to prevent credential leaks.
-   - Performs Python SCA via `pip-audit` on `api/requirements.txt`.
-   - Performs frontend dependency auditing via `bun audit` on `web/bun.lock`.
-5. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
-   - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale.
-   - Provides full HTTPS on a dedicated subdomain (`https://pr-<N>.<domain>/`).
-   - Runs automated end-to-end smoke tests (auth, secret lifecycle, routing).
-6. **Manual Tailscale Deployment** ([`deploy-manual.yml`](.github/workflows/deploy-manual.yml)):
-   - **Manually executable via `workflow_dispatch`**: Deploys a selected branch to a host over Tailscale SSH, provisions mock users, and runs post-deployment verification.
+1. **Unified Multistage CI Pipeline** ([`ci.yml`](.github/workflows/ci.yml)):
+   - Runs on all pushes and pull requests across three stages:
+     - **Stage 1 (Lint & Security)**: `API Lint (Ruff)`, `Web Typecheck`, `Secret scanning (Gitleaks)`, `Python dependency audit (pip-audit)`, and `Frontend dependency audit (bun audit)`.
+     - **Stage 2 (Tests)**: `Run API & TLS tests` (migrations, unit/security/TLS pytest suite with skip-gate, JUnit + coverage artifacts) and `Run web tests` (crypto unit tests, production build, CSP tests).
+     - **Stage 3 (Full-Stack Integration)**: `Run OAuth live integration tests` (`docker_stack.sh up`, Keycloak provisioning, routing/docs smoke checks, live OAuth pytest suite, JUnit + coverage artifacts, teardown).
+2. **Ephemeral PR Previews** ([`deploy-preview.yml`](.github/workflows/deploy-preview.yml)):
+   - Multistage (`deploy` → `verify` → `notify`, plus `cleanup-preview` on close).
+   - Automatically provisions an isolated preview stack per pull request on the staging server via Tailscale (`https://pr-<N>.<domain>/`), runs `.github/scripts/run_smoke_suite.sh`, and comments the preview links on the PR.
+3. **Manual Tailscale Deployment** ([`deploy-manual.yml`](.github/workflows/deploy-manual.yml)):
+   - **Manually executable via `workflow_dispatch`** in two stages (`deploy` → `verify`): deploys a selected branch to `$HOME/secretshare` over Tailscale SSH, optionally provisions mock 2FA users, and runs `.github/scripts/run_smoke_suite.sh`.
    - Legacy `deploy-staging.yml` was retired in favor of running the base `docker-compose.yml` stack locally for the exam demo.
 
 ### Branch Protection & Merge Enforcement (`main`)
@@ -324,16 +314,17 @@ GitHub Actions workflows are defined in [`.github/workflows/`](.github/workflows
 To ensure stability and prevent broken builds or regression on `main`:
 - **No Direct Pushes**: Direct pushes to `main` are rejected. All changes must be proposed via pull requests.
 - **Required Status Checks**: Merging requires passing status checks:
-  - `Run API tests` (`test-api.yml`)
-  - `Run OAuth live integration tests` (`test-api.yml`)
-  - `Run TLS tests` (`test-tls.yml`)
-  - `Run web tests` (`test-web.yml`)
-  - `Secret scanning (Gitleaks)` (`security.yml`)
-  - `Python dependency audit (pip-audit)` (`security.yml`)
-  - `Frontend dependency audit (bun audit)` (`security.yml`)
+  - `API Lint (Ruff)` (`ci.yml`)
+  - `Web Typecheck` (`ci.yml`)
+  - `Secret scanning (Gitleaks)` (`ci.yml`)
+  - `Python dependency audit (pip-audit)` (`ci.yml`)
+  - `Frontend dependency audit (bun audit)` (`ci.yml`)
+  - `Run API & TLS tests` (`ci.yml`)
+  - `Run web tests` (`ci.yml`)
+  - `Run OAuth live integration tests` (`ci.yml`)
 - **Strict Linear History**: Branches must be up to date with `main` before merging.
 - **Audit Evidence**: Detailed policy settings and rejection evidence are documented in [branch-protection-rules.md](docs/security/evidence/branch-protection-rules.md).
 
 ### Test Reports
 
-Open the run in GitHub Actions to view job results and failures. Web CI uploads `web-test-results` with JUnit XML and the production server log. The [CI reporting branch's API run](https://github.com/owhowh0/secretshare/actions/runs/45686596951) shows the API and OAuth test artifacts, and its [TLS run](https://github.com/owhowh0/secretshare/actions/runs/45686597008) shows the TLS artifacts.
+Open the run in GitHub Actions to view job results and failures. `ci.yml` uploads `api-test-results`, `web-test-results`, and `oauth-test-results` (JUnit XML, Cobertura coverage XML, and the production Next.js server log), and publishes pass/fail/coverage summaries to `$GITHUB_STEP_SUMMARY`.
