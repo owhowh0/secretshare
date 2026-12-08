@@ -42,7 +42,7 @@ case "${CMD}" in
       > "${REPO_DIR}/docker-compose.home.yml"
 
     echo "=== Deploying persistent ${PROJECT} stack (no Traefik) on 127.0.0.1:${WEB_PORT} (web) & :${KC_PORT} (keycloak) ==="
-    WEB_BIND_ADDRESS=127.0.0.1 docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.home.yml up -d --build --wait --remove-orphans </dev/null
+    WEB_BIND_ADDRESS=127.0.0.1 WEB_PORT="${WEB_PORT}" docker compose -p "${PROJECT}" -f docker-compose.yml -f docker-compose.home.yml up -d --build --wait --remove-orphans </dev/null
 
     PG_USER=$(grep '^POSTGRES_USER=' .env | cut -d= -f2- || echo "secretshare")
     KC_DB=$(grep '^KEYCLOAK_DB=' .env | cut -d= -f2- || echo "keycloak")

@@ -76,7 +76,7 @@ jobs:
             set -a
             . "${REPO_DIR}/.env"
             set +a
-            WEB_PORT="${TRAEFIK_WEB_PORT:-8081}"
+            WEB_PORT="${WEB_PORT:-8081}"
             KC_PORT="${KEYCLOAK_HOST_PORT:-8082}"
             PUBLIC_HOST="${PUBLIC_URL#https://}"
             PUBLIC_HOST="${PUBLIC_HOST#http://}"

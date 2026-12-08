@@ -27,10 +27,8 @@ The Nginx placeholder from the MVP is gone; Next.js serves its own assets.
 
 | File | Used for | Ingress |
 | :--- | :--- | :--- |
-| `docker-compose.yml` | Local dev and the (manual) staging deploy. Needs `.env` (`cp .env.example .env`). | Its own `traefik` on `${TRAEFIK_WEB_PORT:-80}` and dashboard `:8080`. `http://localhost/...` |
-| `docker-compose.preview.yml` | Per-PR previews on `staging-server`, **and** a turnkey example stack with built-in defaults (`PR_NUMBER` defaults to `1`). | Attaches to the external `traefik-net` and the shared global `traefik`; the `tailscale` sidecar serves `https://pr-<N>.<tailnet>.ts.net` |
-
-Both files declare `traefik-net` as `external: true`, so run `docker network create traefik-net` first.
+| `docker-compose.yml` | Local dev and the (manual) staging deploy. Needs `.env` (`sh scripts/init-env.sh`). | `web` on `${WEB_PORT:-80}`. `http://localhost/...` |
+| `docker-compose.preview.yml` | Per-PR previews on `staging-server`, **and** a turnkey example stack with built-in defaults (`PR_NUMBER` defaults to `1`). | `tailscale` sidecar proxies directly to `web:3000` (`https://pr-<N>.<tailnet>.ts.net`) |
 
 ---
 

@@ -164,7 +164,7 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `SECRET_TTL_MAX_SECONDS` | `86400` | FastAPI | Maximum secret TTL (24 hours) |
 | `MAX_PAYLOAD_BYTES` | `65536` | FastAPI | Maximum ciphertext size (64 KB) |
 | `TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` (compose: private ranges) | FastAPI | Proxies whose `X-Forwarded-For` is trusted to identify the client for rate limits and audit |
-| `TRAEFIK_WEB_PORT` | `80` | Web | Host HTTP ingress port |
+| `WEB_PORT` | `80` | Web | Host HTTP ingress port |
 
 ---
 

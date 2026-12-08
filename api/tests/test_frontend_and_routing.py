@@ -128,7 +128,9 @@ class TestPreviewSubpathResolutionEdgeCases:
             assert default_env in api_dockerfile
 
         for compose_file in (REPO_ROOT / "docker-compose.yml", DOCKER_COMPOSE_PREVIEW):
-            compose_data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
+            raw_compose = compose_file.read_text(encoding="utf-8")
+            assert "traefik" not in raw_compose.lower()
+            compose_data = yaml.safe_load(raw_compose)
             svcs = compose_data["services"]
             assert "./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" in svcs["keycloak"].get("volumes", [])
             for svc_name in ("api", "keycloak-db-init"):

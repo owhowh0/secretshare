@@ -61,8 +61,13 @@ def ensure_env_ports(env_path: str, project: str) -> None:
     with open(env_path, encoding="utf-8") as fh:
         content = fh.read()
 
+    if re.search(r"^TRAEFIK_WEB_PORT=", content, flags=re.MULTILINE) and not re.search(
+        r"^WEB_PORT=", content, flags=re.MULTILINE
+    ):
+        content = re.sub(r"^TRAEFIK_WEB_PORT=", "WEB_PORT=", content, flags=re.MULTILINE)
+
     targets = [
-        ("TRAEFIK_WEB_PORT", "web", 8081),
+        ("WEB_PORT", "web", 8081),
         ("KEYCLOAK_HOST_PORT", "keycloak", 8082),
         ("POSTGRES_PORT", "db", 5433),
         ("REDIS_PORT", "redis", 6380),
@@ -73,7 +78,7 @@ def ensure_env_ports(env_path: str, project: str) -> None:
             continue
         match = re.search(rf"^{key}=(\d+)\s*$", content, flags=re.MULTILINE)
         current = int(match.group(1)) if match else None
-        needs_new = current is None or (key == "TRAEFIK_WEB_PORT" and current == 80) or not can_bind(current)
+        needs_new = current is None or (key == "WEB_PORT" and current == 80) or not can_bind(current)
         if not needs_new:
             continue
         chosen = pick(preferred)
