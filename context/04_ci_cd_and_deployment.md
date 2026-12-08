@@ -4,7 +4,7 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 
 | Workflow | Trigger | Stages |
 | :--- | :--- | :--- |
-| `ci.yml` | Pushes to `main` & all pull requests (`oauth-integration` runs on PRs only) | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Tests** (`api-tests` [includes TLS], `web-tests`) → **3. Integration** (`oauth-integration`) |
+| `ci.yml` | All pushes & pull requests (deduplicated per branch; `oauth-integration` runs on PRs only) | **1. Lint & Security** (`api-lint`, `web-typecheck`, `secret-scan`, `pip-audit`, `web-audit`) → **2. Tests** (`api-tests` [includes TLS], `web-tests`) → **3. Integration** (`oauth-integration`) |
 | `deploy-preview.yml` | PR opened / synchronize / reopened / closed | **1. `deploy`** (worktree, `.env`, `docker-compose.preview.yml`, Tailscale Serve) → **2. `verify`** (provision user + `run_smoke_suite.sh`) → **3. `notify`** (summary + PR comment); `cleanup-preview` on close |
 | `deploy-manual.yml` | **`workflow_dispatch` only** | **1. `deploy`** (sync `$HOME/secretshare`, `docker-compose.home.yml`, readiness) → **2. `verify`** (provision users + `run_smoke_suite.sh`) |
 
