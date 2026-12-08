@@ -25,26 +25,20 @@ case "${CMD}" in
       'services:' \
       '  web:' \
       '    environment:' \
-      '      - INTERNAL_API_URL=http://api:8000' \
-      '      - INTERNAL_KEYCLOAK_URL=http://keycloak:8080' \
-      "      - AUTH_URL=${PUBLIC_URL}/api/auth" \
-      "      - AUTH_KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KC_REALM}" \
-      "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KC_REALM}" \
+      "      AUTH_URL: ${PUBLIC_URL}/api/auth" \
+      "      KEYCLOAK_ISSUER: ${PUBLIC_URL}/keycloak/realms/${KC_REALM}" \
       '' \
       '  api:' \
       '    environment:' \
-      "      - KEYCLOAK_ISSUER=${PUBLIC_URL}/keycloak/realms/${KC_REALM}" \
-      "      - ALLOWED_ORIGINS=[\"${PUBLIC_URL}\"]" \
+      "      KEYCLOAK_ISSUER: ${PUBLIC_URL}/keycloak/realms/${KC_REALM}" \
+      "      ALLOWED_ORIGINS: '[\"${PUBLIC_URL}\"]'" \
       '' \
       '  keycloak:' \
       '    ports:' \
       "      - \"127.0.0.1:${KC_PORT}:8080\"" \
       '    environment:' \
-      '      - KC_PROXY_HEADERS=xforwarded' \
-      '      - KC_HOSTNAME_STRICT=false' \
-      '      - KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true' \
-      "      - KC_HOSTNAME=${PUBLIC_URL}/keycloak" \
-      "      - KC_HOSTNAME_ADMIN=${PUBLIC_URL}/keycloak" \
+      "      KC_HOSTNAME: ${PUBLIC_URL}/keycloak" \
+      "      KC_HOSTNAME_ADMIN: ${PUBLIC_URL}/keycloak" \
       > "${REPO_DIR}/docker-compose.home.yml"
 
     echo "=== Deploying persistent ${PROJECT} stack (no Traefik) on 127.0.0.1:${WEB_PORT} (web) & :${KC_PORT} (keycloak) ==="

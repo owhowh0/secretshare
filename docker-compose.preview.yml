@@ -30,25 +30,12 @@ services:
       - ./tls:/scripts:ro
 
   web:
-    build:
-      context: ./web
-      dockerfile: Dockerfile
-      args:
-        NEXT_PUBLIC_BASE_PATH: ""
-        NEXT_PUBLIC_API_BASE: "/api"
+    build: ./web
     environment:
-      - NEXT_PUBLIC_BASE_PATH=
-      - NEXT_PUBLIC_API_BASE=/api
-      - INTERNAL_API_URL=http://api:8000
-      - INTERNAL_KEYCLOAK_URL=http://keycloak:8080
-      - AUTH_SECRET=${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
-      - AUTH_TRUST_HOST=true
-      - AUTH_URL=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/api/auth
-      - AUTH_KEYCLOAK_ID=secretshare-api
-      - AUTH_KEYCLOAK_SECRET=
-      - AUTH_KEYCLOAK_ISSUER=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
-      - KEYCLOAK_ISSUER=https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
-      - KEYCLOAK_CLIENT_ID=secretshare-api
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
+      AUTH_URL: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/api/auth
+      KEYCLOAK_ISSUER: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
+      INTERNAL_KEYCLOAK_URL: http://keycloak:8080
     deploy:
       resources:
         limits:
@@ -58,27 +45,20 @@ services:
       - default
 
   api:
-    build:
-      context: ./api
-      dockerfile: Dockerfile
+    build: ./api
     environment:
-      - POSTGRES_USER=${POSTGRES_USER:-secretshare}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_DB=${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@${DB_HOST:-db}:5432/${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      - REDIS_URL=${REDIS_URL:-rediss://${REDIS_HOST:-redis}:6379/0}
-      - TLS_CA_CERT=/certs/ca.crt
-      - PR_NUMBER=${PR_NUMBER:-1}
-      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://keycloak:8080/keycloak}
-      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-secretshare}
-      - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-secretshare-api}
-      - KEYCLOAK_ISSUER=${KEYCLOAK_ISSUER:-https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/${KEYCLOAK_REALM:-secretshare}}
-      - API_ROOT_PATH=/api
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
+      REDIS_URL: rediss://redis:6379/0
+      TLS_CA_CERT: /certs/ca.crt
+      KEYCLOAK_URL: http://keycloak:8080/keycloak
+      KEYCLOAK_REALM: secretshare
+      KEYCLOAK_CLIENT_ID: secretshare-api
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare}
       # Tailscale sidecar and Next.js web proxy sit on the private Docker
       # network; their X-Forwarded-For carries the real client for rate limits
       # and audit. Only private ranges: a public peer is never believed.
-      - TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     deploy:
       resources:
         limits:
@@ -172,12 +152,11 @@ services:
   keycloak-db-init:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-secretshare}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}
+      PGUSER: ${POSTGRES_USER:-secretshare}
       PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
       PGSSLMODE: require
+      KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}
     depends_on:
       db:
         condition: service_healthy
@@ -189,10 +168,10 @@ services:
       - |
         set -e
         echo "Ensuring Keycloak database $${KEYCLOAK_DB} exists..."
-        psql -h db -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" <<-EOSQL
+        psql -h db <<-EOSQL
           SELECT format('CREATE DATABASE %I', '$${KEYCLOAK_DB}')
           WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$${KEYCLOAK_DB}')\gexec
-          GRANT ALL PRIVILEGES ON DATABASE "$${KEYCLOAK_DB}" TO "$${POSTGRES_USER}";
+          GRANT ALL PRIVILEGES ON DATABASE "$${KEYCLOAK_DB}" TO "$${PGUSER}";
         EOSQL
     networks:
       - default
@@ -203,18 +182,12 @@ services:
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in .env (run scripts/init-env.sh)}
-      KC_HTTP_ENABLED: "true"
-      KC_HOSTNAME_STRICT: "false"
-      KC_HEALTH_ENABLED: "true"
-      KC_HTTP_RELATIVE_PATH: ${KEYCLOAK_PATH:-/keycloak}
-      KC_PROXY_HEADERS: "xforwarded"
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HOSTNAME: "https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}${KEYCLOAK_PATH:-/keycloak}"
-      KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://${DB_HOST:-db}:5432/${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}?ssl=true&sslmode=require
+      KC_HOSTNAME: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak
+      KC_DB_URL: jdbc:postgresql://db:5432/${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}?ssl=true&sslmode=require
       KC_DB_USERNAME: ${POSTGRES_USER:-secretshare}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
+      - ./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro
       - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
     depends_on:
       db:
@@ -236,11 +209,11 @@ services:
     depends_on:
       - web
     environment:
-      - TS_AUTHKEY=${TS_AUTHKEY:-}
-      - TS_EXTRA_ARGS=--advertise-tags=tag:server
-      - TS_STATE_DIR=/var/lib/tailscale
-      - TS_USERSPACE=false
-      - TS_SERVE_CONFIG=/config/serve.json
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_EXTRA_ARGS: --advertise-tags=tag:server
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_SERVE_CONFIG: /config/serve.json
     volumes:
       - pr-ts-state:/var/lib/tailscale
       - ./tailscale/serve.json:/config/serve.json:ro

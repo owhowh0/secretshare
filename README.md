@@ -143,9 +143,7 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `POSTGRES_PASSWORD` | **required** | DB / App | PostgreSQL password |
 | `POSTGRES_DB` | `secretshare` | App | Application database name |
 | `POSTGRES_PORT` | `5432` | DB | Host port binding for PostgreSQL |
-| `DB_HOST` | `db` | App / KC | Hostname of the PostgreSQL service |
-| `REDIS_HOST` | `redis` | App | Hostname of the Redis service |
-| `REDIS_PORT` | `6379` | App | Port of the Redis service |
+| `REDIS_PORT` | `6379` | Redis | Host port binding for Redis |
 | `REDIS_URL` | `rediss://redis:6379/0` | App | Redis connection URI. Compose Redis is TLS-only, so it must be `rediss://`; leave unset to use the default |
 | `TLS_CA_CERT` | `/certs/ca.crt` | App | Path to trusted CA certificate for internal TLS |
 | `KEYCLOAK_ADMIN` | `admin` | Keycloak | Keycloak administrator username |
@@ -154,7 +152,6 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `KEYCLOAK_REALM` | `secretshare` | Shared | Active Keycloak realm |
 | `KEYCLOAK_CLIENT_ID` | `secretshare-api` | Shared | Public OIDC client ID |
 | `KEYCLOAK_URL` | `http://keycloak:8080/keycloak` | App / Web | Keycloak OIDC issuer URL |
-| `KEYCLOAK_PATH` | `/keycloak` | Traefik | Ingress path prefix for Keycloak |
 | `AUTH_SECRET` | **required** | NextAuth | Secret (≥ 32 characters) for NextAuth session encryption, e.g. `openssl rand -hex 32` |
 | `ENVIRONMENT` | set by compose file | FastAPI | `production` in `docker-compose.yml`, `development` with `docker-compose.dev.yml`; production fails fast on missing settings |
 | `LOG_LEVEL` | `INFO` | FastAPI / Uvicorn | Minimum severity for application, server, and access logs |
@@ -167,8 +164,7 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `SECRET_TTL_MAX_SECONDS` | `86400` | FastAPI | Maximum secret TTL (24 hours) |
 | `MAX_PAYLOAD_BYTES` | `65536` | FastAPI | Maximum ciphertext size (64 KB) |
 | `TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` (compose: private ranges) | FastAPI | Proxies whose `X-Forwarded-For` is trusted to identify the client for rate limits and audit |
-| `TRAEFIK_WEB_PORT` | `80` | Traefik | Host HTTP ingress port |
-| `TRAEFIK_DASHBOARD_PORT`| `8080` | Traefik | Host port for Traefik dashboard |
+| `TRAEFIK_WEB_PORT` | `80` | Web | Host HTTP ingress port |
 
 ---
 

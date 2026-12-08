@@ -109,11 +109,23 @@ class TestPreviewSubpathResolutionEdgeCases:
         assert services["tailscale"].get("hostname") == "pr-${PR_NUMBER:-1}"
         assert "./tailscale/serve.json:/config/serve.json:ro" in services["tailscale"].get("volumes", [])
 
-        web_env = services.get("web", {}).get("environment", [])
-        web_env_text = "\n".join(web_env)
-        assert "INTERNAL_API_URL=http://api:8000" in web_env_text
-        assert "INTERNAL_KEYCLOAK_URL=http://keycloak:8080" in web_env_text
-        assert "${PR_HOSTNAME" in web_env_text
+        web_env = services.get("web", {}).get("environment", {})
+        if isinstance(web_env, list):
+            web_env = dict(item.split("=", 1) for item in web_env)
+
+        assert web_env.get("INTERNAL_KEYCLOAK_URL") == "http://keycloak:8080"
+        assert "${PR_HOSTNAME" in web_env.get("AUTH_URL", "")
+        assert "${PR_HOSTNAME" in web_env.get("KEYCLOAK_ISSUER", "")
+        assert "INTERNAL_API_URL || 'http://api:8000'" in NEXT_CONFIG.read_text(encoding="utf-8")
+
+        for compose_file in (REPO_ROOT / "docker-compose.yml", DOCKER_COMPOSE_PREVIEW):
+            compose_data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
+            svcs = compose_data["services"]
+            assert "./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" in svcs["keycloak"].get("volumes", [])
+            for svc_name in ("api", "keycloak-db-init"):
+                assert "POSTGRES_PASSWORD" not in svcs[svc_name].get("environment", {})
+            assert "AUTH_KEYCLOAK_ISSUER" not in svcs["web"].get("environment", {})
+            assert "NEXT_PUBLIC_BASE_PATH" not in svcs["web"].get("environment", {})
 
         serve_cfg = (REPO_ROOT / "tailscale" / "serve.json").read_text(encoding="utf-8")
         assert "http://web:3000" in serve_cfg
