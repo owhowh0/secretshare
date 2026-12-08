@@ -26,8 +26,6 @@ jobs:
     name: Deploy Persistent Stack ($HOME/secretshare)
     runs-on: ubuntu-latest
     outputs:
-      web_port: ${{ steps.deploy.outputs.web_port }}
-      kc_port: ${{ steps.deploy.outputs.kc_port }}
       project: ${{ steps.deploy.outputs.project }}
 
     steps:
@@ -67,17 +65,14 @@ jobs:
             git reset --hard "origin/${TARGET_REF}" </dev/null
             git clean -fd </dev/null
 
-            echo "=== Ensuring .env with random secrets and non-conflicting ports ==="
+            echo "=== Ensuring .env with random secrets ==="
             if [ ! -f .env ]; then
-              DOCKER_NETWORK="bridge" sh scripts/init-env.sh </dev/null
+              sh scripts/init-env.sh </dev/null
             fi
-            python3 "${REPO_DIR}/scripts/pick-free-ports.py" --env "${REPO_DIR}/.env" "${PROJECT}"
 
             set -a
             . "${REPO_DIR}/.env"
             set +a
-            WEB_PORT="${WEB_PORT:-8081}"
-            KC_PORT="${KEYCLOAK_HOST_PORT:-8082}"
             PUBLIC_HOST="${PUBLIC_URL#https://}"
             PUBLIC_HOST="${PUBLIC_HOST#http://}"
             PUBLIC_HOST="${PUBLIC_HOST%%/*}"
@@ -85,23 +80,21 @@ jobs:
             python3 "${REPO_DIR}/scripts/add-keycloak-redirect.py" "${REPO_DIR}/keycloak/realm-export.json" "${PUBLIC_HOST}" </dev/null
 
             bash "${REPO_DIR}/.github/scripts/docker_manual.sh" \
-              up "${REPO_DIR}" "${PROJECT}" "${WEB_PORT}" "${KC_PORT}" "${PUBLIC_URL}" "${KEYCLOAK_REALM:-secretshare}"
+              up "${REPO_DIR}" "${PROJECT}" "${PUBLIC_URL}" "${KEYCLOAK_REALM:-secretshare}"
 
-            BASE_URL="http://127.0.0.1:${WEB_PORT}"
-            KC_BASE="http://127.0.0.1:${KC_PORT}/keycloak"
-            echo "=== Waiting for services at ${BASE_URL} and ${KC_BASE} ==="
+            BASE_URL="http://127.0.0.1:3000"
+            KC_BASE="http://127.0.0.1:3000/keycloak"
+            echo "=== Waiting for services at ${BASE_URL} ==="
             KEYCLOAK_URL="${KC_BASE}" bash .github/scripts/wait_services_ready.sh "${BASE_URL}" "${PROJECT}" "docker-compose.yml" </dev/null
 
-            echo "DEPLOY_META:${WEB_PORT}:${KC_PORT}:${PROJECT}"
+            echo "DEPLOY_META:${PROJECT}"
           EOF
           META_LINE=$(grep '^DEPLOY_META:' deploy-manual.log | tail -n1 || true)
           if [ -z "${META_LINE}" ]; then
             echo "::error::Manual deploy script exited before deployment completed"
             exit 1
           fi
-          echo "web_port=$(echo "${META_LINE}" | cut -d: -f2)" >> "$GITHUB_OUTPUT"
-          echo "kc_port=$(echo "${META_LINE}" | cut -d: -f3)" >> "$GITHUB_OUTPUT"
-          echo "project=$(echo "${META_LINE}" | cut -d: -f4)" >> "$GITHUB_OUTPUT"
+          echo "project=$(echo "${META_LINE}" | cut -d: -f2)" >> "$GITHUB_OUTPUT"
 
   # ===========================================================================
   # Stage 2: Provision Users & Run Post-Deploy Verification
@@ -124,13 +117,11 @@ jobs:
           SSH_TARGET: ${{ vars.STAGING_SSH_TARGET || 'devuser@staging-server' }}
           PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://practica.cojusna.top' }}
           SEED_MOCK_USERS: ${{ inputs.seed_mock_users }}
-          WEB_PORT: ${{ needs.deploy.outputs.web_port }}
-          KC_PORT: ${{ needs.deploy.outputs.kc_port }}
           PROJECT: ${{ needs.deploy.outputs.project }}
         run: |
           set -o pipefail
           tailscale ssh "${SSH_TARGET}" \
-            "PUBLIC_URL='${PUBLIC_URL%/}' SEED_MOCK_USERS='${SEED_MOCK_USERS}' WEB_PORT='${WEB_PORT}' KC_PORT='${KC_PORT}' PROJECT='${PROJECT}' bash -s" << 'EOF' | tee verify-manual.log
+            "PUBLIC_URL='${PUBLIC_URL%/}' SEED_MOCK_USERS='${SEED_MOCK_USERS}' PROJECT='${PROJECT}' bash -s" << 'EOF' | tee verify-manual.log
             set -euo pipefail
             REPO_DIR="${HOME}/secretshare"
             cd "${REPO_DIR}"
@@ -139,8 +130,8 @@ jobs:
             . "${REPO_DIR}/.env"
             set +a
 
-            BASE_URL="http://127.0.0.1:${WEB_PORT}"
-            KC_BASE="http://127.0.0.1:${KC_PORT}/keycloak"
+            BASE_URL="http://127.0.0.1:3000"
+            KC_BASE="http://127.0.0.1:3000/keycloak"
 
             echo "=== Provisioning automated OAuth test user ==="
             KEYCLOAK_URL="${KC_BASE}" bash scripts/provision-keycloak-user.sh --no-otp </dev/null
@@ -156,7 +147,7 @@ jobs:
             bash "${REPO_DIR}/.github/scripts/run_smoke_suite.sh" "${BASE_URL}" false "${REPO_DIR}/.token_tmp"
 
             echo "=== Persistent deploy (${PROJECT}) and all tests passed! ==="
-            echo "Pangolin targets: '/' -> http://127.0.0.1:${WEB_PORT}, '/keycloak' -> http://127.0.0.1:${KC_PORT} (public: ${PUBLIC_URL})"
+            echo "Pangolin target: '/' -> http://127.0.0.1:3000 (public: ${PUBLIC_URL}; /keycloak is proxied by web)"
             if [ "${SEED_MOCK_USERS}" = "true" ]; then
               echo "Mock user credentials saved to ${REPO_DIR}/.env.mock"
             fi

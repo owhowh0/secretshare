@@ -15,27 +15,29 @@ case "${CMD}" in
     PR_NUM="${3:?pr_num required}"
     PR_HOSTNAME="${4:?pr_hostname required}"
     PROJECT="pr-${PR_NUM}"
-    COMPOSE_FILE="${WORKTREE_DIR}/docker-compose.preview.yml"
+    BASE_FILE="${WORKTREE_DIR}/docker-compose.yml"
+    PREVIEW_FILE="${WORKTREE_DIR}/docker-compose.preview.yml"
+    COMPOSE_ARGS=(-p "${PROJECT}" -f "${BASE_FILE}" -f "${PREVIEW_FILE}")
 
     cd "${WORKTREE_DIR}"
 
     echo "=== Building & launching isolated stack ==="
-    if ! docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" up -d --build --remove-orphans </dev/null; then
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans </dev/null; then
       echo "=== Initial compose up failed, resetting stale volumes and retrying... ==="
-      docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" down -v --remove-orphans </dev/null || true
-      docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" up -d --build --remove-orphans </dev/null
+      docker compose "${COMPOSE_ARGS[@]}" down -v --remove-orphans </dev/null || true
+      docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans </dev/null
     fi
 
     bash "${SCRIPT_DIR}/sync_keycloak_redirect.sh" \
-      "${PROJECT}" "docker-compose.preview.yml" "secretshare" "keycloak_pr_${PR_NUM}" \
+      "${PROJECT}" "docker-compose.yml,docker-compose.preview.yml" "secretshare" "keycloak" \
       "https://${PR_HOSTNAME}/api/auth/callback/keycloak"
 
     echo "=== Waiting for Tailscale container to authenticate ==="
     PR_IP=""
     for i in $(seq 1 20); do
-      STATUS=$(docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" exec -T </dev/null tailscale tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null || true)
+      STATUS=$(docker compose "${COMPOSE_ARGS[@]}" exec -T </dev/null tailscale tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null || true)
       if [ "$STATUS" = "Running" ]; then
-        PR_IP=$(docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" exec -T </dev/null tailscale tailscale ip -4 2>/dev/null | head -n1 | tr -d '\r\n' || true)
+        PR_IP=$(docker compose "${COMPOSE_ARGS[@]}" exec -T </dev/null tailscale tailscale ip -4 2>/dev/null | head -n1 | tr -d '\r\n' || true)
         echo "-> Tailscale node is Running with IP: ${PR_IP}"
         break
       fi
@@ -44,9 +46,9 @@ case "${CMD}" in
     done
 
     echo "=== Activating Tailscale Serve on port 443 (HTTPS) & 80 (HTTP) ==="
-    docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" exec -T </dev/null tailscale tailscale serve --bg --https=443 / http://web:3000 || true
-    docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" exec -T </dev/null tailscale tailscale serve --bg --http=80 http://web:3000 || true
-    docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" exec -T </dev/null tailscale tailscale serve status || true
+    docker compose "${COMPOSE_ARGS[@]}" exec -T </dev/null tailscale tailscale serve --bg --https=443 / http://web:3000 || true
+    docker compose "${COMPOSE_ARGS[@]}" exec -T </dev/null tailscale tailscale serve --bg --http=80 http://web:3000 || true
+    docker compose "${COMPOSE_ARGS[@]}" exec -T </dev/null tailscale tailscale serve status || true
 
     if [ -n "${PR_IP}" ]; then
       sed -i "/ ${PR_HOSTNAME}$/d" /etc/hosts || true
@@ -64,7 +66,7 @@ case "${CMD}" in
     echo "=== Tearing down PR ${PR_NUM} stack and volumes ==="
     sed -i "/ pr-${PR_NUM}\./d" /etc/hosts || true
     if [ -d "${WORKTREE_DIR}" ]; then
-      PR_NUMBER="${PR_NUM}" docker compose -p "${PROJECT}" -f "${WORKTREE_DIR}/docker-compose.preview.yml" down -v --remove-orphans </dev/null || true
+      PR_NUMBER="${PR_NUM}" docker compose -p "${PROJECT}" -f "${WORKTREE_DIR}/docker-compose.yml" -f "${WORKTREE_DIR}/docker-compose.preview.yml" down -v --remove-orphans </dev/null || true
       cd "${REPO_DIR}"
       git worktree remove --force "${WORKTREE_DIR}" || true
       git branch -D "${PROJECT}" || true

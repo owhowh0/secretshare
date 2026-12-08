@@ -3,14 +3,22 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 #
 # docker-compose.yml alone is the staging/production stack (ENVIRONMENT=production,
-# Keycloak in production mode). This file only relaxes those two switches for
-# local work; everything else, secrets included, still comes from .env.
+# Keycloak in production mode, no host DB/Redis ports). This file relaxes those
+# switches for local development and exposes DB/Redis on localhost for host tools/tests.
 services:
   api:
     environment:
       # Missing DATABASE_URL / KEYCLOAK_* degrade (audit off, 503 on auth)
       # instead of stopping the API at startup.
       ENVIRONMENT: development
+
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
 
   keycloak:
     # Dev mode: no theme caching, relaxed hostname checks, faster restarts.

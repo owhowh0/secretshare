@@ -1,200 +1,49 @@
 # ==============================================================================
-# SecretShare - Ephemeral Preview & Example Deployment Stack
+# SecretShare - Ephemeral Preview Overlay for docker-compose.yml
 # ==============================================================================
-# Deploys an isolated stack with:
-#   - Web (Next.js + NextAuth)
-#   - FastAPI (TLS to Redis & PostgreSQL)
-#   - Keycloak (dedicated database and realm import)
-#   - Redis (TLS encrypted ephemeral cache)
-#   - PostgreSQL (TLS encrypted audit & state store)
-#   - Tailscale (subdomain HTTPS ingress)
+# Layered on top of docker-compose.yml for per-PR Tailscale previews:
 #
-# Quick Start:
-#   sh scripts/init-env.sh        # once: creates .env with random secrets
-#   docker compose -f docker-compose.preview.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.preview.yml up -d --build
+#
+# Adds a Tailscale sidecar for https://${PR_HOSTNAME}, unpublishes host ports,
+# switches API/Keycloak to development mode, and tightens container resource limits.
 # ==============================================================================
 
 services:
-  # Generates CA + postgres + redis TLS certificates into the tls-certs volume.
-  # Runs once per volume lifetime; subsequent starts are no-ops.
-  tls-init:
-    image: alpine:3
-    command:
-      - sh
-      - -c
-      - |
-        apk add --no-cache openssl >/dev/null 2>&1
-        sh /scripts/generate.sh
-    volumes:
-      - tls-certs:/certs
-      - ./tls:/scripts:ro
-
   web:
-    build: ./web
+    ports: !reset []
     environment:
-      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       AUTH_URL: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/api/auth
+      KEYCLOAK_ISSUER: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
+
+  api:
+    environment:
+      ENVIRONMENT: development
       KEYCLOAK_ISSUER: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
     deploy:
       resources:
         limits:
           cpus: "0.50"
           memory: 256M
-    networks:
-      - default
-
-  api:
-    build: ./api
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare}
-      # Tailscale sidecar and Next.js web proxy sit on the private Docker
-      # network; their X-Forwarded-For carries the real client for rate limits
-      # and audit. Only private ranges: a public peer is never believed.
-      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: 256M
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      tls-init:
-        condition: service_completed_successfully
-    volumes:
-      - tls-certs:/certs:ro
-    networks:
-      - default
 
   db:
-    image: postgres:16-alpine
-    # Custom entrypoint: copies the root-owned key to /tmp with postgres
-    # ownership so PostgreSQL can read it, then starts the original entrypoint.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        install -m 600 -o postgres /certs/postgres.key /tmp/postgres.key
-        exec docker-entrypoint.sh postgres \
-          -c ssl=on \
-          -c ssl_cert_file=/certs/postgres.crt \
-          -c ssl_key_file=/tmp/postgres.key \
-          -c ssl_ca_file=/certs/ca.crt
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-secretshare}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run scripts/init-env.sh)}
-      POSTGRES_DB: ${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}
     deploy:
       resources:
         limits:
           cpus: "0.50"
           memory: 256M
-    volumes:
-      - pr-pgdata:/var/lib/postgresql/data
-      - ./init-db:/docker-entrypoint-initdb.d:ro
-      - tls-certs:/certs:ro
-    depends_on:
-      tls-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD-SHELL", "PGSSLMODE=require pg_isready -U ${POSTGRES_USER:-secretshare} -d ${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    networks:
-      - default
 
   redis:
-    image: redis:7-alpine
-    # Custom entrypoint: copies the root-owned key to /tmp with redis ownership,
-    # then starts redis-server with TLS on port 6379 and the plain port disabled.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        install -m 600 -o redis /certs/redis.key /tmp/redis.key
-        exec redis-server \
-          --tls-port 6379 --port 0 \
-          --tls-cert-file /certs/redis.crt \
-          --tls-key-file /tmp/redis.key \
-          --tls-ca-cert-file /certs/ca.crt \
-          --tls-auth-clients no \
-          --save "" --appendonly no
     deploy:
       resources:
         limits:
           cpus: "0.25"
           memory: 128M
-    volumes:
-      - tls-certs:/certs:ro
-    depends_on:
-      tls-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD", "redis-cli", "-h", "redis", "--tls", "--cacert", "/certs/ca.crt", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-    networks:
-      - default
-
-  keycloak-db-init:
-    image: postgres:16-alpine
-    environment:
-      PGUSER: ${POSTGRES_USER:-secretshare}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-      PGDATABASE: ${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      PGSSLMODE: require
-      KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}
-    depends_on:
-      db:
-        condition: service_healthy
-    volumes:
-      - tls-certs:/certs:ro
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -e
-        echo "Ensuring Keycloak database $${KEYCLOAK_DB} exists..."
-        psql -h db <<-EOSQL
-          SELECT format('CREATE DATABASE %I', '$${KEYCLOAK_DB}')
-          WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$${KEYCLOAK_DB}')\gexec
-          GRANT ALL PRIVILEGES ON DATABASE "$${KEYCLOAK_DB}" TO "$${PGUSER}";
-        EOSQL
-    networks:
-      - default
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0
     command: start-dev --import-realm
     environment:
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in .env (run scripts/init-env.sh)}
       KC_HOSTNAME: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak
-      KC_DB_URL: jdbc:postgresql://db:5432/${KEYCLOAK_DB:-keycloak_pr_${PR_NUMBER:-1}}?ssl=true&sslmode=require
-      KC_DB_USERNAME: ${POSTGRES_USER:-secretshare}
-      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
-    volumes:
-      - ./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro
-      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
-    depends_on:
-      db:
-        condition: service_healthy
-      keycloak-db-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9000"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 60s
-    networks:
-      - default
 
   tailscale:
     image: tailscale/tailscale:latest
@@ -215,13 +64,6 @@ services:
     cap_add:
       - NET_ADMIN
       - NET_RAW
-    networks:
-      - default
 
 volumes:
-  pr-pgdata:
   pr-ts-state:
-  tls-certs:
-
-networks:
-  default:

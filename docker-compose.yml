@@ -16,18 +16,16 @@ services:
   web:
     build: ./web
     ports:
-      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-80}:3000"
+      - "3000:3000"
     environment:
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
-      AUTH_URL: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-80}}/api/auth
-      KEYCLOAK_ISSUER: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-80}}/keycloak/realms/secretshare
+      AUTH_URL: ${PUBLIC_URL:-http://localhost:3000}/api/auth
+      KEYCLOAK_ISSUER: ${PUBLIC_URL:-http://localhost:3000}/keycloak/realms/secretshare
     deploy:
       resources:
         limits:
           cpus: "0.50"
           memory: 256M
-    networks:
-      - default
 
   api:
     build: ./api
@@ -36,7 +34,7 @@ services:
       # docker-compose.dev.yml switches it back to development.
       ENVIRONMENT: production
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-secretshare}
-      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-${PUBLIC_URL:-http://localhost:${WEB_PORT:-80}}/keycloak/realms/secretshare}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-${PUBLIC_URL:-http://localhost:3000}/keycloak/realms/secretshare}
       # Next.js web proxy (and any upstream tunnel/proxy) sits on a private Docker
       # network; its X-Forwarded-For carries the real client for rate limits
       # and audit. Only private ranges: a public peer is never believed.
@@ -55,8 +53,6 @@ services:
         condition: service_completed_successfully
     volumes:
       - tls-certs:/certs:ro
-    networks:
-      - default
 
   db:
     image: postgres:16-alpine
@@ -77,8 +73,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run scripts/init-env.sh)}
       POSTGRES_DB: ${POSTGRES_DB:-secretshare}
       KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./init-db:/docker-entrypoint-initdb.d:ro
@@ -91,8 +85,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    networks:
-      - default
 
   redis:
     image: redis:7-alpine
@@ -110,8 +102,6 @@ services:
           --tls-ca-cert-file /certs/ca.crt \
           --tls-auth-clients no \
           --save "" --appendonly no
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - tls-certs:/certs:ro
     depends_on:
@@ -122,49 +112,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-    networks:
-      - default
-
-  keycloak-db-init:
-    image: postgres:16-alpine
-    environment:
-      PGUSER: ${POSTGRES_USER:-secretshare}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-      PGDATABASE: ${POSTGRES_DB:-secretshare}
-      PGSSLMODE: require
-      KEYCLOAK_DB: ${KEYCLOAK_DB:-keycloak}
-    depends_on:
-      db:
-        condition: service_healthy
-    volumes:
-      - tls-certs:/certs:ro
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -e
-        echo "Ensuring Keycloak database $${KEYCLOAK_DB} exists..."
-        psql -h db <<-EOSQL
-          SELECT format('CREATE DATABASE %I', '$${KEYCLOAK_DB}')
-          WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$${KEYCLOAK_DB}')\gexec
-          GRANT ALL PRIVILEGES ON DATABASE "$${KEYCLOAK_DB}" TO "$${PGUSER}";
-        EOSQL
-    networks:
-      - default
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
     # Production mode (no dev shortcuts such as disabled theme caching). HTTP
     # stays enabled behind the Next.js web proxy; X-Forwarded-* headers carry
-    # the public scheme and host. Static daemon config lives in keycloak.conf;
+    # the public scheme and host. Static daemon & DB defaults live in keycloak.conf;
     # docker-compose.dev.yml switches back to start-dev.
     command: start --import-realm
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in .env (run scripts/init-env.sh)}
-      KC_HOSTNAME: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-80}}/keycloak
-      KC_DB_URL: jdbc:postgresql://db:5432/${KEYCLOAK_DB:-keycloak}?ssl=true&sslmode=require
-      KC_DB_USERNAME: ${POSTGRES_USER:-secretshare}
+      KC_HOSTNAME: ${PUBLIC_URL:-http://localhost:3000}/keycloak
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - keycloak-data:/opt/keycloak/data
@@ -173,16 +132,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      keycloak-db-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9000"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 60s
-    networks:
-      - default
 
 volumes:
   pgdata:

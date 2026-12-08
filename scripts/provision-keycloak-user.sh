@@ -73,7 +73,7 @@ if [ "${MODE}" = "interactive" ] && [ "${#POSITIONAL[@]}" -gt 0 ]; then
   MODE="single"
 fi
 
-DEFAULT_KC_PORT="${KEYCLOAK_HOST_PORT:-${WEB_PORT:-80}}"
+DEFAULT_KC_PORT="${WEB_PORT:-3000}"
 if [ -n "${_ENV_KEYCLOAK_URL}" ]; then
   KC_URL_DEFAULT="${_ENV_KEYCLOAK_URL}"
 elif [ -n "${PR_HOSTNAME:-}" ]; then

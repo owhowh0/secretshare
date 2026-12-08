@@ -43,7 +43,7 @@ Three multistage GitHub Actions workflows live in `.github/workflows/`, backed b
 
 Runs only for PRs from this repository whose author is `OWNER`, `MEMBER` or `COLLABORATOR`.
 
-1. **Stage 1 — `deploy`**: Connects via `tailscale/github-action@v4`, syncs `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`, writes `.env` (reusing existing secrets if present), patches `tailscale/serve.json` (proxying directly to `http://web:3000`) and `keycloak/realm-export.json`, runs `docker compose -p pr-<N> -f docker-compose.preview.yml up -d --build` (retrying after `down -v` on failure), calls `.github/scripts/sync_keycloak_redirect.sh`, activates `tailscale serve` for :443 and :80, updates `/etc/hosts`, and waits for readiness via `.github/scripts/wait_services_ready.sh`.
+1. **Stage 1 — `deploy`**: Connects via `tailscale/github-action@v4`, syncs `/opt/secretshare/worktrees/pr-<N>` to `pull/<N>/head`, writes `.env` (reusing existing secrets if present), patches `tailscale/serve.json` (proxying directly to `http://web:3000`) and `keycloak/realm-export.json`, runs `docker compose -p pr-<N> -f docker-compose.yml -f docker-compose.preview.yml up -d --build` (retrying after `down -v` on failure), calls `.github/scripts/sync_keycloak_redirect.sh`, activates `tailscale serve` for :443 and :80, updates `/etc/hosts`, and waits for readiness via `.github/scripts/wait_services_ready.sh`.
 2. **Stage 2 — `verify`** (`needs: deploy`): Provisions `testuser` and runs `.github/scripts/run_smoke_suite.sh` against `https://<PR_HOSTNAME>`.
 3. **Stage 3 — `notify`** (`needs: [deploy, verify]`): Writes the step summary and posts/updates the sticky PR comment with preview links.
 4. **Teardown (`cleanup-preview`, on PR close)**: `docker compose -p pr-<N> down -v`, removes the worktree and branch, and cleans `/etc/hosts`.
@@ -53,7 +53,7 @@ Runs only for PRs from this repository whose author is `OWNER`, `MEMBER` or `COL
 ## 3. `deploy-manual.yml` (Multistage Manual Deploy)
 
 Triggered via `workflow_dispatch` with optional `ref` and `seed_mock_users`:
-1. **Stage 1 — `deploy`**: Syncs `$HOME/secretshare`, initializes `.env` and free ports, writes `docker-compose.home.yml`, runs `docker compose up -d --build --wait`, syncs Keycloak redirect URI via `.github/scripts/sync_keycloak_redirect.sh`, and waits for readiness.
+1. **Stage 1 — `deploy`**: Syncs `$HOME/secretshare`, initializes `.env`, writes `docker-compose.home.yml` (`127.0.0.1:3000:3000`), runs `docker compose up -d --build --wait`, syncs Keycloak redirect URI via `.github/scripts/sync_keycloak_redirect.sh`, and waits for readiness.
 2. **Stage 2 — `verify`** (`needs: deploy`): Provisions `testuser` (and optional mock 2FA users) and runs `.github/scripts/run_smoke_suite.sh`.
 
 ---

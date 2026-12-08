@@ -142,8 +142,6 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `POSTGRES_USER` | `secretshare` | DB / App | PostgreSQL username |
 | `POSTGRES_PASSWORD` | **required** | DB / App | PostgreSQL password |
 | `POSTGRES_DB` | `secretshare` | App | Application database name |
-| `POSTGRES_PORT` | `5432` | DB | Host port binding for PostgreSQL |
-| `REDIS_PORT` | `6379` | Redis | Host port binding for Redis |
 | `REDIS_URL` | `rediss://redis:6379/0` | App | Redis connection URI. Compose Redis is TLS-only, so it must be `rediss://`; leave unset to use the default |
 | `TLS_CA_CERT` | `/certs/ca.crt` | App | Path to trusted CA certificate for internal TLS |
 | `KEYCLOAK_ADMIN` | `admin` | Keycloak | Keycloak administrator username |
@@ -164,7 +162,6 @@ bash scripts/provision-keycloak-user.sh --no-otp
 | `SECRET_TTL_MAX_SECONDS` | `86400` | FastAPI | Maximum secret TTL (24 hours) |
 | `MAX_PAYLOAD_BYTES` | `65536` | FastAPI | Maximum ciphertext size (64 KB) |
 | `TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` (compose: private ranges) | FastAPI | Proxies whose `X-Forwarded-For` is trusted to identify the client for rate limits and audit |
-| `WEB_PORT` | `80` | Web | Host HTTP ingress port |
 
 ---
 

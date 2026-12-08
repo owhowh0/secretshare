@@ -65,7 +65,7 @@ jobs:
 
       - name: Provision automated OAuth test user
         env:
-          KEYCLOAK_URL: http://localhost:80/keycloak
+          KEYCLOAK_URL: http://localhost:3000/keycloak
           KEYCLOAK_ADMIN: admin
           KEYCLOAK_ADMIN_PASSWORD: ${{ env.KC_PWD }}
           KEYCLOAK_REALM: secretshare
@@ -76,21 +76,21 @@ jobs:
 
       - name: Verify path-based routing & health
         run: |
-          bash .github/scripts/test_web_routing.sh "http://localhost:80" false
-          bash .github/scripts/test_api_docs.sh "http://localhost:80" false
-          curl -s -f http://localhost:80/keycloak/realms/secretshare | grep -q '"realm":"secretshare"'
+          bash .github/scripts/test_web_routing.sh "http://localhost:3000" false
+          bash .github/scripts/test_api_docs.sh "http://localhost:3000" false
+          curl -s -f http://localhost:3000/keycloak/realms/secretshare | grep -q '"realm":"secretshare"'
           echo "=== All path routing checks passed! ==="
 
       - name: Run OAuth integration tests
         env:
-          KEYCLOAK_URL: http://localhost:80/keycloak
+          KEYCLOAK_URL: http://localhost:3000/keycloak
           KEYCLOAK_REALM: secretshare
           KEYCLOAK_CLIENT_ID: secretshare-api
           KEYCLOAK_TOKEN_CLIENT_ID: secretshare-test
           TEST_USER_USERNAME: testuser
           TEST_USER_PASSWORD: ${{ env.TEST_USER_PWD }}
           TEST_USER_EMAIL: test@example.com
-          API_BASE_URL: http://localhost:80/api
+          API_BASE_URL: http://localhost:3000/api
           REQUIRE_KEYCLOAK: "1"
         working-directory: api
         run: |
