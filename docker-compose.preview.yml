@@ -35,7 +35,6 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       AUTH_URL: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/api/auth
       KEYCLOAK_ISSUER: https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare
-      INTERNAL_KEYCLOAK_URL: http://keycloak:8080
     deploy:
       resources:
         limits:
@@ -47,13 +46,7 @@ services:
   api:
     build: ./api
     environment:
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-secretshare_pr_${PR_NUMBER:-1}}
-      REDIS_URL: rediss://redis:6379/0
-      TLS_CA_CERT: /certs/ca.crt
-      KEYCLOAK_URL: http://keycloak:8080/keycloak
-      KEYCLOAK_REALM: secretshare
-      KEYCLOAK_CLIENT_ID: secretshare-api
       KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-https://${PR_HOSTNAME:-pr-${PR_NUMBER:-1}.staging-server}/keycloak/realms/secretshare}
       # Tailscale sidecar and Next.js web proxy sit on the private Docker
       # network; their X-Forwarded-For carries the real client for rate limits

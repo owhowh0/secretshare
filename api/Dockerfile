@@ -35,10 +35,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-# Standard Python production environment variables
+# Standard Python + container-stack defaults (overridable at runtime)
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:$PATH"
+    PATH="/opt/venv/bin:$PATH" \
+    REDIS_URL="rediss://redis:6379/0" \
+    TLS_CA_CERT="/certs/ca.crt" \
+    KEYCLOAK_URL="http://keycloak:8080/keycloak"
 
 # Create unprivileged system user for container security (never run as root)
 RUN groupadd --system --gid 10001 appgroup && \

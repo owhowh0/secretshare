@@ -22,6 +22,7 @@ ARG NEXT_PUBLIC_BASE_PATH=""
 ARG NEXT_PUBLIC_API_BASE="/api"
 ENV NEXT_PUBLIC_BASE_PATH=$NEXT_PUBLIC_BASE_PATH
 ENV NEXT_PUBLIC_API_BASE=$NEXT_PUBLIC_API_BASE
+ENV INTERNAL_KEYCLOAK_URL="http://keycloak:8080"
 RUN addgroup --system --gid 1001 nodejs \
  && adduser --system --uid 1001 nextjs
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./

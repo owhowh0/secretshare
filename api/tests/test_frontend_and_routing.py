@@ -113,10 +113,19 @@ class TestPreviewSubpathResolutionEdgeCases:
         if isinstance(web_env, list):
             web_env = dict(item.split("=", 1) for item in web_env)
 
-        assert web_env.get("INTERNAL_KEYCLOAK_URL") == "http://keycloak:8080"
         assert "${PR_HOSTNAME" in web_env.get("AUTH_URL", "")
         assert "${PR_HOSTNAME" in web_env.get("KEYCLOAK_ISSUER", "")
         assert "INTERNAL_API_URL || 'http://api:8000'" in NEXT_CONFIG.read_text(encoding="utf-8")
+        web_dockerfile = (WEB_DIR / "Dockerfile").read_text(encoding="utf-8")
+        assert 'INTERNAL_KEYCLOAK_URL="http://keycloak:8080"' in web_dockerfile
+
+        api_dockerfile = (REPO_ROOT / "api" / "Dockerfile").read_text(encoding="utf-8")
+        for default_env in (
+            'REDIS_URL="rediss://redis:6379/0"',
+            'TLS_CA_CERT="/certs/ca.crt"',
+            'KEYCLOAK_URL="http://keycloak:8080/keycloak"',
+        ):
+            assert default_env in api_dockerfile
 
         for compose_file in (REPO_ROOT / "docker-compose.yml", DOCKER_COMPOSE_PREVIEW):
             compose_data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
@@ -124,6 +133,9 @@ class TestPreviewSubpathResolutionEdgeCases:
             assert "./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" in svcs["keycloak"].get("volumes", [])
             for svc_name in ("api", "keycloak-db-init"):
                 assert "POSTGRES_PASSWORD" not in svcs[svc_name].get("environment", {})
+            for key in ("REDIS_URL", "TLS_CA_CERT", "KEYCLOAK_URL", "KEYCLOAK_REALM", "KEYCLOAK_CLIENT_ID"):
+                assert key not in svcs["api"].get("environment", {})
+            assert "INTERNAL_KEYCLOAK_URL" not in svcs["web"].get("environment", {})
             assert "AUTH_KEYCLOAK_ISSUER" not in svcs["web"].get("environment", {})
             assert "NEXT_PUBLIC_BASE_PATH" not in svcs["web"].get("environment", {})
 

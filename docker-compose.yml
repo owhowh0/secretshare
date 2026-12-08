@@ -21,7 +21,6 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env (run scripts/init-env.sh)}
       AUTH_URL: ${PUBLIC_URL:-http://localhost:${TRAEFIK_WEB_PORT:-80}}/api/auth
       KEYCLOAK_ISSUER: ${PUBLIC_URL:-http://localhost:${TRAEFIK_WEB_PORT:-80}}/keycloak/realms/secretshare
-      INTERNAL_KEYCLOAK_URL: http://keycloak:8080
     deploy:
       resources:
         limits:
@@ -36,13 +35,7 @@ services:
       # Production stack: API fails fast if DATABASE_URL or KEYCLOAK_* is missing.
       # docker-compose.dev.yml switches it back to development.
       ENVIRONMENT: production
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-secretshare}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-secretshare}
-      REDIS_URL: rediss://redis:6379/0
-      TLS_CA_CERT: /certs/ca.crt
-      KEYCLOAK_URL: http://keycloak:8080/keycloak
-      KEYCLOAK_REALM: secretshare
-      KEYCLOAK_CLIENT_ID: secretshare-api
       KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-${PUBLIC_URL:-http://localhost:${TRAEFIK_WEB_PORT:-80}}/keycloak/realms/secretshare}
       # Next.js web proxy (and any upstream tunnel/proxy) sits on a private Docker
       # network; its X-Forwarded-For carries the real client for rate limits
