@@ -9,9 +9,7 @@
 | `redis` | Redis 7, **TLS only** (`--tls-port 6379 --port 0`) | Ephemeral envelopes `s:<payload_id>` with TTL, rate-limit counters `rl:<scope>:<ip>` |
 | `db` | PostgreSQL 16, **TLS** | App DB (`users`, `device_keys`, `audit_events`) and the Keycloak DB |
 | `keycloak` | Keycloak 26, served under `/keycloak` | OIDC provider, realm `secretshare`, public client `secretshare-api` |
-| `keycloak-db-init` | postgres image | Idempotently creates the Keycloak database |
 | `tls-init` | alpine + openssl | Runs `tls/generate.sh` once into the `tls-certs` volume: an internal CA plus `db` and `redis` server certificates |
-| `traefik` | Traefik | Edge router (its own service in `docker-compose.yml`; a shared global container on the staging server for previews) |
 | `tailscale` | Tailscale sidecar (preview only) | Joins the tailnet as `pr-<N>`, terminates HTTPS with a Let's Encrypt certificate via Tailscale Serve |
 
 The Nginx placeholder from the MVP is gone; Next.js serves its own assets.
@@ -27,10 +25,8 @@ The Nginx placeholder from the MVP is gone; Next.js serves its own assets.
 
 | File | Used for | Ingress |
 | :--- | :--- | :--- |
-| `docker-compose.yml` | Local dev and the (manual) staging deploy. Needs `.env` (`cp .env.example .env`). | Its own `traefik` on `${TRAEFIK_WEB_PORT:-80}` and dashboard `:8080`. `http://localhost/...` |
-| `docker-compose.preview.yml` | Per-PR previews on `staging-server`, **and** a turnkey example stack with built-in defaults (`PR_NUMBER` defaults to `1`). | Attaches to the external `traefik-net` and the shared global `traefik`; the `tailscale` sidecar serves `https://pr-<N>.<tailnet>.ts.net` |
-
-Both files declare `traefik-net` as `external: true`, so run `docker network create traefik-net` first.
+| `docker-compose.yml` | Local prod-like stack and manual deploy. Needs `.env` (`sh scripts/init-env.sh`). | `web` on `3000:3000` (`http://localhost:3000/...`). |
+| `docker-compose.preview.yml` | Thin overlay (`-f docker-compose.yml -f docker-compose.preview.yml`) for per-PR previews on `staging-server`. | `tailscale` sidecar proxies directly to `web:3000` (`https://pr-<N>.<tailnet>.ts.net`) |
 
 ---
 

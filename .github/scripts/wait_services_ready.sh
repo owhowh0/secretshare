@@ -3,7 +3,7 @@ set -euo pipefail
 
 BASE_URL="${1:-http://127.0.0.1}"
 COMPOSE_PROJECT="${2:-}"
-COMPOSE_FILE="${3:-docker-compose.preview.yml}"
+COMPOSE_FILES_CSV="${3:-docker-compose.yml}"
 MAX_ATTEMPTS="${4:-30}"
 
 echo "=== Waiting for services to become ready at ${BASE_URL} ==="
@@ -33,16 +33,21 @@ if [ "$READY" -ne 1 ]; then
   echo "=== Diagnostic curl to Keycloak: ==="
   curl -v -m 10 "${BASE_URL}/keycloak/realms/secretshare" || true
   if [ -n "${COMPOSE_PROJECT}" ]; then
+    COMPOSE_ARGS=(-p "${COMPOSE_PROJECT}")
+    IFS=',' read -ra FILES <<< "${COMPOSE_FILES_CSV}"
+    for f in "${FILES[@]}"; do
+      COMPOSE_ARGS+=(-f "${f}")
+    done
     echo "=== Container Status: ==="
-    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" ps -a || true
+    docker compose "${COMPOSE_ARGS[@]}" ps -a || true
     echo "=== WEB CONTAINER LOGS (last 100 lines): ==="
-    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 100 web || true
+    docker compose "${COMPOSE_ARGS[@]}" logs --tail 100 web || true
     echo "=== API CONTAINER LOGS (last 100 lines): ==="
-    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 100 api || true
+    docker compose "${COMPOSE_ARGS[@]}" logs --tail 100 api || true
     echo "=== KEYCLOAK CONTAINER LOGS (last 50 lines): ==="
-    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 50 keycloak || true
+    docker compose "${COMPOSE_ARGS[@]}" logs --tail 50 keycloak || true
     echo "=== TAILSCALE CONTAINER LOGS (last 50 lines): ==="
-    docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" logs --tail 50 tailscale || true
+    docker compose "${COMPOSE_ARGS[@]}" logs --tail 50 tailscale || true
   fi
   exit 1
 fi

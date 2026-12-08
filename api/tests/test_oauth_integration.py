@@ -10,7 +10,7 @@ from app.main import app
 
 pytestmark = pytest.mark.integration
 
-KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://localhost:80/keycloak").rstrip("/")
+KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://localhost:3000/keycloak").rstrip("/")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "secretshare")
 KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "secretshare-api")
 KEYCLOAK_TOKEN_CLIENT_ID = os.getenv("KEYCLOAK_TOKEN_CLIENT_ID", "secretshare-test")

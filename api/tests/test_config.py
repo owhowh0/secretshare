@@ -78,6 +78,8 @@ class TestDefaults:
         assert settings.database_url == ""
         assert settings.audit_enabled is True
         assert settings.root_path == "/api"
+        assert settings.keycloak_realm == "secretshare"
+        assert settings.keycloak_client_id == "secretshare-api"
 
 
 class TestEnvironmentLoading:
@@ -188,8 +190,15 @@ class TestProductionFailFast:
             _settings(environment="production")
 
         message = str(exc_info.value)
-        for name in ("database_url", "keycloak_url", "keycloak_realm", "keycloak_client_id", "keycloak_issuer"):
+        for name in ("database_url", "keycloak_url", "keycloak_issuer"):
             assert name in message
+
+        with pytest.raises(ValidationError) as exc_info:
+            _settings(environment="production", keycloak_realm="", keycloak_client_id="")
+
+        message = str(exc_info.value)
+        assert "keycloak_realm" in message
+        assert "keycloak_client_id" in message
 
     def test_complete_production_config_is_accepted(self, clean_env):
         settings = _settings(

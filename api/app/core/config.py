@@ -34,8 +34,8 @@ class Settings(BaseSettings):
 
     # Keycloak / OIDC
     keycloak_url: str = ""  # e.g. http://keycloak:8080
-    keycloak_realm: str = ""  # e.g. secretshare
-    keycloak_client_id: str = ""  # e.g. secretshare-api
+    keycloak_realm: str = "secretshare"
+    keycloak_client_id: str = "secretshare-api"
     keycloak_issuer: str = ""  # public issuer URL for JWT iss verification
 
     # Datastores

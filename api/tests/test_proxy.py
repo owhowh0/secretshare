@@ -245,15 +245,38 @@ class TestRateLimitPerRealClient:
 # ---------------------------------------------------------------------------
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    pass
+
+
+for _tag in ("!reset", "!override"):
+    _ComposeLoader.add_constructor(
+        _tag,
+        lambda loader, node: (
+            loader.construct_sequence(node)
+            if isinstance(node, yaml.SequenceNode)
+            else loader.construct_mapping(node)
+            if isinstance(node, yaml.MappingNode)
+            else loader.construct_scalar(node)
+        ),
+    )
+
+
+def _load_compose_yaml(path):
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader)
+
+
 class TestDeploymentWiring:
-    @pytest.mark.parametrize("compose", ["docker-compose.yml", "docker-compose.preview.yml"])
-    def test_api_trusts_private_proxy_ranges(self, compose):
-        data = yaml.safe_load((REPO_ROOT / compose).read_text(encoding="utf-8"))
-        env = data["services"]["api"]["environment"]
+    def test_api_trusts_private_proxy_ranges(self):
+        base = _load_compose_yaml(REPO_ROOT / "docker-compose.yml")
+        env = base["services"]["api"]["environment"]
         entries = env if isinstance(env, list) else [f"{k}={v}" for k, v in env.items()]
         value = next(e.split("=", 1)[1] for e in entries if e.startswith("TRUSTED_PROXIES="))
 
         assert Settings(_env_file=None, trusted_proxies=value).trusted_proxies == PRIVATE
+
+        preview = _load_compose_yaml(REPO_ROOT / "docker-compose.preview.yml")
+        assert "TRUSTED_PROXIES" not in preview["services"]["api"].get("environment", {})
 
     def test_uvicorn_leaves_forwarded_headers_to_the_app(self, monkeypatch):
         run = Mock()
@@ -270,9 +293,7 @@ class TestDeploymentWiring:
         workflow = (REPO_ROOT / ".github" / "workflows" / "deploy-preview.yml").read_text(
             encoding="utf-8"
         )
-        preview = yaml.safe_load(
-            (REPO_ROOT / "docker-compose.preview.yml").read_text(encoding="utf-8")
-        )
+        preview = _load_compose_yaml(REPO_ROOT / "docker-compose.preview.yml")
 
         assert "http://web:3000" in serve_cfg
         assert "traefik" not in serve_cfg
@@ -280,6 +301,7 @@ class TestDeploymentWiring:
         assert "traefik:latest" not in workflow
         assert "traefik-net" not in workflow
         assert "traefik-net" not in preview.get("networks", {})
+        assert preview["services"]["web"].get("ports") == []
         for svc in preview.get("services", {}).values():
             labels = svc.get("labels", [])
             assert not any("traefik." in str(label) for label in labels)

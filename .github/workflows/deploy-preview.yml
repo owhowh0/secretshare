@@ -127,7 +127,7 @@ jobs:
             bash "${WORKTREE_DIR}/.github/scripts/docker_preview.sh" up "${WORKTREE_DIR}" "${PR_NUM}" "${PR_HOSTNAME}"
 
             echo "=== Verifying preview deployment readiness at ${PREVIEW_URL} ==="
-            bash "${WORKTREE_DIR}/.github/scripts/wait_services_ready.sh" "${PREVIEW_URL}" "pr-${PR_NUM}" "docker-compose.preview.yml"
+            bash "${WORKTREE_DIR}/.github/scripts/wait_services_ready.sh" "${PREVIEW_URL}" "pr-${PR_NUM}" "docker-compose.yml,docker-compose.preview.yml"
 
             echo "=== Preview deployment ready! ==="
           EOF

@@ -98,22 +98,83 @@ class TestPreviewSubpathResolutionEdgeCases:
         assert match is None
 
     def test_docker_compose_preview_subdomain_routing(self):
-        """Ensures docker-compose.preview.yml routes preview traffic via Tailscale directly to web."""
+        """Ensures Compose files are clean, traefik-free, and route previews via Tailscale to web."""
         assert DOCKER_COMPOSE_PREVIEW.is_file()
-        content = DOCKER_COMPOSE_PREVIEW.read_text(encoding="utf-8")
-        data = yaml.safe_load(content)
-        services = data.get("services", {})
 
-        assert "traefik-net" not in data.get("networks", {})
-        assert "tailscale" in services, "docker-compose.preview.yml must define tailscale service"
-        assert services["tailscale"].get("hostname") == "pr-${PR_NUMBER:-1}"
-        assert "./tailscale/serve.json:/config/serve.json:ro" in services["tailscale"].get("volumes", [])
+        class _ComposeLoader(yaml.SafeLoader):
+            pass
 
-        web_env = services.get("web", {}).get("environment", [])
-        web_env_text = "\n".join(web_env)
-        assert "INTERNAL_API_URL=http://api:8000" in web_env_text
-        assert "INTERNAL_KEYCLOAK_URL=http://keycloak:8080" in web_env_text
-        assert "${PR_HOSTNAME" in web_env_text
+        for tag in ("!reset", "!override"):
+            _ComposeLoader.add_constructor(
+                tag,
+                lambda loader, node: (
+                    loader.construct_sequence(node)
+                    if isinstance(node, yaml.SequenceNode)
+                    else loader.construct_mapping(node)
+                    if isinstance(node, yaml.MappingNode)
+                    else loader.construct_scalar(node)
+                ),
+            )
+
+        base_raw = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        preview_raw = DOCKER_COMPOSE_PREVIEW.read_text(encoding="utf-8")
+        dev_raw = (REPO_ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
+        assert "traefik" not in base_raw.lower()
+        assert "traefik" not in preview_raw.lower()
+
+        base = yaml.load(base_raw, Loader=_ComposeLoader)
+        preview = yaml.load(preview_raw, Loader=_ComposeLoader)
+        dev = yaml.load(dev_raw, Loader=_ComposeLoader)
+
+        # Base compose: plain 3000:3000 on web, no DB/Redis host ports, no keycloak-db-init, no explicit networks
+        base_svcs = base["services"]
+        assert base_svcs["web"]["ports"] == ["3000:3000"]
+        assert "ports" not in base_svcs["db"]
+        assert "ports" not in base_svcs["redis"]
+        assert "keycloak-db-init" not in base_svcs
+        for svc in base_svcs.values():
+            assert "networks" not in svc
+        assert "./keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" in base_svcs["keycloak"].get("volumes", [])
+        for key in ("REDIS_URL", "TLS_CA_CERT", "KEYCLOAK_URL", "KEYCLOAK_REALM", "KEYCLOAK_CLIENT_ID"):
+            assert key not in base_svcs["api"].get("environment", {})
+        assert "INTERNAL_KEYCLOAK_URL" not in base_svcs["web"].get("environment", {})
+        assert "AUTH_KEYCLOAK_ISSUER" not in base_svcs["web"].get("environment", {})
+        assert "NEXT_PUBLIC_BASE_PATH" not in base_svcs["web"].get("environment", {})
+
+        # Keycloak conf carries static & DB defaults
+        kc_conf = (REPO_ROOT / "keycloak" / "keycloak.conf").read_text(encoding="utf-8")
+        for line in (
+            "db-url-host=db",
+            "db-url-database=keycloak",
+            "db-url-properties=?ssl=true&sslmode=require",
+            "db-username=secretshare",
+        ):
+            assert line in kc_conf
+
+        # Dev compose exposes DB/Redis locally
+        assert dev["services"]["db"]["ports"] == ["127.0.0.1:5432:5432"]
+        assert dev["services"]["redis"]["ports"] == ["127.0.0.1:6379:6379"]
+
+        # Preview overlay resets web ports, runs dev mode, and adds tailscale
+        prev_svcs = preview["services"]
+        assert prev_svcs["web"].get("ports") == []
+        assert "${PR_HOSTNAME" in prev_svcs["web"]["environment"]["AUTH_URL"]
+        assert "${PR_HOSTNAME" in prev_svcs["web"]["environment"]["KEYCLOAK_ISSUER"]
+        assert prev_svcs["api"]["environment"]["ENVIRONMENT"] == "development"
+        assert prev_svcs["keycloak"]["command"] == "start-dev --import-realm"
+        assert "tailscale" in prev_svcs
+        assert prev_svcs["tailscale"].get("hostname") == "pr-${PR_NUMBER:-1}"
+        assert "./tailscale/serve.json:/config/serve.json:ro" in prev_svcs["tailscale"].get("volumes", [])
+
+        assert "INTERNAL_API_URL || 'http://api:8000'" in NEXT_CONFIG.read_text(encoding="utf-8")
+        assert 'INTERNAL_KEYCLOAK_URL="http://keycloak:8080"' in (WEB_DIR / "Dockerfile").read_text(encoding="utf-8")
+        api_dockerfile = (REPO_ROOT / "api" / "Dockerfile").read_text(encoding="utf-8")
+        for default_env in (
+            'REDIS_URL="rediss://redis:6379/0"',
+            'TLS_CA_CERT="/certs/ca.crt"',
+            'KEYCLOAK_URL="http://keycloak:8080/keycloak"',
+        ):
+            assert default_env in api_dockerfile
 
         serve_cfg = (REPO_ROOT / "tailscale" / "serve.json").read_text(encoding="utf-8")
         assert "http://web:3000" in serve_cfg
