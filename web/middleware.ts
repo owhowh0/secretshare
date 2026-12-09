@@ -49,6 +49,14 @@ function buildCsp(nonce: string): string {
 }
 
 export function middleware(request: NextRequest) {
+  const url = new URL(request.url)
+  if (url.pathname === '/keycloak' || url.pathname.startsWith('/keycloak/')) {
+    const target = (
+      process.env.INTERNAL_KEYCLOAK_URL || 'http://keycloak:8080'
+    ).replace(/\/+$/, '')
+    return NextResponse.rewrite(new URL(`${url.pathname}${url.search}`, target))
+  }
+
   const nonce = crypto.randomUUID().replaceAll('-', '')
   const csp = buildCsp(nonce)
 
@@ -67,9 +75,11 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/',
+    '/keycloak',
+    '/keycloak/:path*',
     {
       // favicon.ico is not excluded so error responses also receive a CSP;
-      // /keycloak sets its own CSP and framing headers.
+      // /keycloak is proxied above before app CSP headers are applied.
       source: '/((?!_next/static|_next/image|keycloak(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
