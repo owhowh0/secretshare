@@ -1,24 +1,18 @@
 # SecretShare project context
 
-Start with the document for the task at hand.
+Checked against `main` at `f26db54` (8 December 2026). Start with the document for the task at hand.
 
 | Task | Document |
 | --- | --- |
-| Find code and pick a check | [Repository guide](../AGENTS.md) |
 | Set up, run, or test the project | [README](../README.md) |
-| Check API routes, payloads, and response codes | [API contract](../api/docs/architecture/api-contract.md) |
-| Find current release tasks and owners | [Release checklist](../TODO.md) and [team handoff](../TEAM_SPLIT.md) |
+| Find code and pick a check | [Repository guide](../AGENTS.md) |
+| Check what the API accepts and returns | [API contract](../api/docs/architecture/api-contract.md) |
+| Understand the services, Next.js routing, TLS, and settings | [Architecture and routing](01_architecture_and_routing.md) |
+| Understand OIDC, PKCE, JWT verification, and demo accounts | [Authentication and Keycloak](02_authentication_and_keycloak.md) |
+| Diagnose failures in login, delivery, or deployment | [Troubleshooting and edge cases](03_troubleshooting_and_edge_cases.md) |
+| Trace push CI, PR integration, previews, or manual deployment | [CI/CD and deployment](04_ci_cd_and_deployment.md) |
+| See what shipped and which limitations still matter | [Roadmap and known issues](05_roadmap_and_next_steps.md) |
+| Follow encryption, device registration, and one-time reveal | [Secret lifecycle and invariants](06_secret_lifecycle_and_e2e_encryption.md) |
+| Choose tests, inspect logs, or prepare a pull request | [Working conventions](07_working_conventions.md) |
 
-## Design and troubleshooting notes
-
-Use these notes for design decisions and past fixes. Check the code and workflows on your branch for current behavior.
-
-| Area | Document |
-| --- | --- |
-| Compose, Traefik, internal TLS, and settings | [Architecture and routing](01_architecture_and_routing.md) |
-| Login, tokens, and the Keycloak realm | [Authentication and Keycloak](02_authentication_and_keycloak.md) |
-| Known failure modes and fixes | [Troubleshooting and edge cases](03_troubleshooting_and_edge_cases.md) |
-| CI, preview smoke checks, and staging | [CI/CD and deployment](04_ci_cd_and_deployment.md) |
-| Earlier decisions and feature ideas | [Roadmap](05_roadmap_and_next_steps.md) |
-| Encryption, device keys, and one-time reveal | [Secret lifecycle and invariants](06_secret_lifecycle_and_e2e_encryption.md) |
-| Tests, pull requests, and Windows development | [Working conventions](07_working_conventions.md) |
+The [release checklist](../TODO.md) and [team handoff](../TEAM_SPLIT.md) record the earlier integration plan. The workflow files and [deployment notes](04_ci_cd_and_deployment.md) describe the checks run by the assembled project.

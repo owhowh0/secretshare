@@ -1,54 +1,37 @@
-# Working Conventions (for humans and AI assistants)
+# Working Conventions
 
-How changes are made, verified and merged in this repository.
+## 1. Verify changes
 
----
+Start with the focused check for the area you touched, followed by the relevant quick check from the repository root.
 
-## 1. Verify Changes
+```sh
+python scripts/check.py api
+python scripts/check.py web
+```
 
-Use the [quick checks](../README.md#running-automated-tests) while iterating. For a pull request, review the API, live OAuth, TLS, and web CI results. The preview workflow builds the pull request on `staging-server` and runs smoke checks against `https://pr-<N>.<tailnet>.ts.net`. Verify the live preview when the change affects the deployed stack (see §2).
+The API check runs pytest and reports skip reasons. It excludes the live OAuth marker and the separate TLS file. Datastore-backed tests need dedicated test URLs. The web check runs route type generation, TypeScript checking, and the crypto unit tests. [Test prerequisites and full-suite commands](../README.md#running-automated-tests)
 
-Follow the [release checklist](../TODO.md) for the final demo and deployment evidence.
+When changing an API contract, update the contract, server tests, web caller, and smoke scripts together. For a docs change, verify file links and commands against the current workflow and configuration. [Repository guide](../AGENTS.md#rules-for-changes)
 
-### Reading CI
-- Use `gh pr checks <N>` and `gh run view <id> --log`.
-- **A green deploy is only meaningful if the smoke tests actually ran.** Look for `=== Preview deployment and all verification tests passed successfully! ===` in the log. Since PR #26 the step fails when that line is missing (see troubleshooting §9).
+## 2. Test fixtures and results
 
----
+- Use [api/tests/fakes.py](../api/tests/fakes.py) to run the real secret service with a test store. `make_secret_service` wires the service, `secret_body` builds a valid create request, and `recipient_claims` can override API identity in a test.
+- [API security tests](../api/tests/security/) cover invariants such as one-time delivery and response parity. CI starts Redis and PostgreSQL for the tests that need real stores and fails if the security tests are skipped.
+- Use the [web crypto tests](../web/tests/unit/crypto.test.mjs) for encryption and decryption behavior and the [CSP tests](../web/tests/security/csp.test.mjs) for headers and nonces from the production build.
+- Record what ran, the tested commit, and any skip reasons. For PRs, check the push CI and PR Integration results for the same revision. `gh pr checks <number>` and `gh run view <run-id> --log` can show the job results when GitHub access is configured. [Checks and artifacts](04_ci_cd_and_deployment.md#1-push-checks-and-pr-integration)
 
-## 2. Access to the Staging Server
+## 3. Preview and hosted logs
 
-- The server is only reachable over **Tailscale**. Your node must be allowed by the tailnet ACL and show `staging-server` in `tailscale status`.
-- For direct inspection, use `ssh devuser@staging-server`. Containers are named `pr-<N>-<service>-1` (e.g. `pr-26-api-1`, `pr-26-redis-1`, `pr-26-db-1`).
-  - Useful read-only checks: `docker ps`, `docker logs pr-<N>-api-1`, `docker exec pr-<N>-redis-1 redis-cli ttl s:<id>`, `docker exec pr-<N>-db-1 psql -U secretshare -d secretshare_pr_<N> -c '...'`.
-  - Destructive actions on the server (`docker stop`, `docker start`, `git reset`) need the owner's explicit OK.
-- The CI deploy itself uses `tailscale ssh root@staging-server`.
+Confirm the relevant preview passed both **Deploy Preview Stack** and **Verify Preview E2E Smoke Suite**. The first verifies readiness, and the second checks routing, authentication, and secret lifecycle. [Preview stages](04_ci_cd_and_deployment.md#2-pr-preview)
 
----
+Staging access uses Tailscale and requires the appropriate tailnet permissions. For an authorized read-only check, start with the job diagnostics or inspect Compose service status and logs in the preview worktree using the base and preview Compose files and the PR's project name. Use `X-Request-ID` when sharing a failing API request with the team.
 
-## 3. Tests
+## 4. Git and pull requests
 
-- Cover behavior changes in the affected suite, `api/tests/` or `web/tests/`. Put API security properties in `api/tests/security/`. The API CI job **fails if any security test is skipped**.
-- Use the shared helpers in `api/tests/fakes.py` instead of hand-rolled fakes:
-  - `make_secret_service(store?, settings?)`: the real `SecretService` over `InMemorySecretStore`.
-  - `secret_body(ciphertext, recipient_id=..., **extra)`: a valid `POST /secrets` body.
-  - `recipient_claims(username)`: an override for `get_current_user`.
-- See the [test setup](../README.md#running-automated-tests) for datastore prerequisites and the separate TLS and live OAuth commands.
-- For API contract changes, follow the [repository guide](../AGENTS.md#rules-for-changes). PR #22 changed the create and reveal contract before updating the callers and tests, which left 21 tests failing and the smoke tests out of date.
+- Use Conventional Commits with a scope when it helps, for example `fix(api)` or `docs(context)`. Keep commit authorship accurate.
+- Review the actual required checks on GitHub before merging. The workflow files define the jobs, and repository settings determine which are enforced.
+- For stacked PRs, retarget the dependent PR to its new base before deleting the original base branch.
 
----
+## 5. Windows development
 
-## 4. Git & PR Conventions
-
-- Commits follow Conventional Commits: `feat(api): ...`, `fix(ci): ...`, `docs(context): ...`.
-- **Don't add `Co-Authored-By: Claude` trailers** or "Generated with Claude Code" footers.
-- Merge with merge commits (`gh pr merge --merge --delete-branch`).
-- **Stacked PRs:** deleting a base branch on merge **closes** the stacked PR instead of retargeting it (this happened with #20). Retarget the child PR to `main` *before* merging its parent, or merge without `--delete-branch` and delete the branch afterwards.
-
----
-
-## 5. Windows Development Notes
-
-- `.gitattributes` pins `*.sh` to LF. Without it, `core.autocrlf=true` produced `/bin/bash^M: bad interpreter` in `init-db/*.sh` and Postgres exited with code 126.
-- In Git Bash, `-v /var/run/docker.sock:...` gets rewritten to a Windows path. Run such `docker run` commands from PowerShell.
-- To run the smoke scripts from Windows, use `tr -d '\r' < script.sh | bash -s <args>`.
+Run the provisioning and smoke scripts in Bash. [The Git attributes](../.gitattributes) keeps shell scripts on LF so Linux containers can run them from Windows checkouts. If an older checkout reports `/bin/bash^M: bad interpreter`, check the line endings of the script mounted into the container.
