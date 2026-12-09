@@ -54,16 +54,8 @@ export function middleware(request: NextRequest) {
     const target = (
       process.env.INTERNAL_KEYCLOAK_URL || 'http://keycloak:8080'
     ).replace(/\/+$/, '')
-    const requestHeaders = new Headers(request.headers)
-    if (!requestHeaders.has('x-forwarded-port')) {
-      const proto = requestHeaders.get('x-forwarded-proto') || url.protocol.replace(':', '')
-      const host = requestHeaders.get('x-forwarded-host') || requestHeaders.get('host') || ''
-      const port = host.includes(':') ? host.split(':')[1] : proto === 'https' ? '443' : '80'
-      requestHeaders.set('x-forwarded-port', port)
-    }
-    return NextResponse.rewrite(new URL(`${url.pathname}${url.search}`, target), {
-      request: { headers: requestHeaders },
-    })
+    const pathname = url.pathname === '/keycloak' ? '/keycloak/' : url.pathname
+    return NextResponse.rewrite(new URL(`${pathname}${url.search}`, target))
   }
 
   const nonce = crypto.randomUUID().replaceAll('-', '')
